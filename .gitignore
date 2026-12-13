@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Tooling caches
+.ruff_cache/
+.pytest_cache/
+
+# Virtual environments
+.venv
+
+# Local secrets and overrides
+.env
+config.local.toml
+.env

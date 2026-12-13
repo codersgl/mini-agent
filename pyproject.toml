@@ -1,0 +1,24 @@
+[project]
+name = "mini-agent"
+version = "0.1.0"
+description = "A minimal tool-using LLM agent with pluggable interfaces"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "dotenv>=0.9.9",
+    "openai>=3.68.0",
+]
+
+[project.scripts]
+mini-agent = "mini_agent.interfaces.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mini_agent"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py313"
