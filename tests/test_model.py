@@ -1,4 +1,3 @@
-import unittest
 from types import SimpleNamespace
 
 from mini_agent import (
@@ -46,35 +45,31 @@ def _model(chunks) -> OpenAICompatibleModel:
     return model
 
 
-class OpenAICompatibleStreamTest(unittest.TestCase):
-    def test_accumulates_text_and_tool_arguments(self) -> None:
-        chunks = [
-            _chunk(content="你"),
-            _chunk(content="好"),
-            _chunk(
-                tool_calls=[_tool_delta(id="call_1", name="echo", arguments='{"text"')]
-            ),
-            _chunk(tool_calls=[_tool_delta(arguments=': "hi"}')]),
-        ]
-        events = list(_model(chunks).stream([]))
+def test_accumulates_text_and_tool_arguments() -> None:
+    chunks = [
+        _chunk(content="你"),
+        _chunk(content="好"),
+        _chunk(
+            tool_calls=[_tool_delta(id="call_1", name="echo", arguments='{"text"')]
+        ),
+        _chunk(tool_calls=[_tool_delta(arguments=': "hi"}')]),
+    ]
+    events = list(_model(chunks).stream([]))
 
-        text = "".join(e.text for e in events if isinstance(e, TextChunk))
-        self.assertEqual(text, "你好")
+    text = "".join(e.text for e in events if isinstance(e, TextChunk))
+    assert text == "你好"
 
-        done = events[-1]
-        self.assertIsInstance(done, MessageDone)
-        self.assertEqual(done.message.content, "你好")
-        self.assertEqual(len(done.message.tool_calls), 1)
-        self.assertEqual(done.message.tool_calls[0].id, "call_1")
-        self.assertEqual(done.message.tool_calls[0].tool_name, "echo")
-        self.assertEqual(done.message.tool_calls[0].params, {"text": "hi"})
-
-    def test_ignores_chunks_without_choices(self) -> None:
-        chunks = [SimpleNamespace(choices=[]), _chunk(content="ok")]
-        events = list(_model(chunks).stream([]))
-
-        self.assertEqual([e.text for e in events if isinstance(e, TextChunk)], ["ok"])
+    done = events[-1]
+    assert isinstance(done, MessageDone)
+    assert done.message.content == "你好"
+    assert len(done.message.tool_calls) == 1
+    assert done.message.tool_calls[0].id == "call_1"
+    assert done.message.tool_calls[0].tool_name == "echo"
+    assert done.message.tool_calls[0].params == {"text": "hi"}
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_ignores_chunks_without_choices() -> None:
+    chunks = [SimpleNamespace(choices=[]), _chunk(content="ok")]
+    events = list(_model(chunks).stream([]))
+
+    assert [e.text for e in events if isinstance(e, TextChunk)] == ["ok"]

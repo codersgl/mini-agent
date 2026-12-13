@@ -1,4 +1,4 @@
-import unittest
+import pytest
 
 from mini_agent import (
     Agent,
@@ -30,62 +30,60 @@ def _agent(model: FakeModel, max_step: int = 4) -> Agent:
     )
 
 
-class AgentLoopTest(unittest.TestCase):
-    def test_tool_call_round_trip(self) -> None:
-        model = FakeModel(
-            AssistantMessage(
-                content="",
-                tool_calls=[
-                    ToolRequest(id="call_1", tool_name="echo", params={"text": "hi"})
-                ],
-            ),
-            AssistantMessage(content="done"),
-        )
-        agent = _agent(model)
-
-        response = agent.run("say hi")
-
-        self.assertEqual(response.content, "done")
-        tool_messages = [m for m in agent.history if m.type == "tool"]
-        self.assertEqual(len(tool_messages), 1)
-        self.assertEqual(tool_messages[0].content, "hi")
-        self.assertEqual(tool_messages[0].tool_call_id, "call_1")
-
-    def test_unknown_tool_is_reported_to_model(self) -> None:
-        model = FakeModel(
-            AssistantMessage(
-                content="",
-                tool_calls=[ToolRequest(id="call_1", tool_name="nope")],
-            ),
-            AssistantMessage(content="ok"),
-        )
-        agent = _agent(model)
-
-        agent.run("use nope")
-
-        tool_messages = [m for m in agent.history if m.type == "tool"]
-        self.assertEqual(tool_messages[0].content, "Unknown tool: nope")
-
-    def test_history_is_reset_but_system_prompt_is_kept(self) -> None:
-        model = FakeModel(AssistantMessage(content="first"))
-        agent = _agent(model)
-        agent.run("hello")
-
-        agent.reset()
-
-        self.assertEqual(len(agent.history), 1)
-        self.assertEqual(agent.history[0].type, "system")
-
-    def test_raises_when_max_step_exceeded(self) -> None:
-        loop = AssistantMessage(
+def test_tool_call_round_trip() -> None:
+    model = FakeModel(
+        AssistantMessage(
             content="",
-            tool_calls=[ToolRequest(id="call_1", tool_name="echo", params={})],
-        )
-        agent = _agent(FakeModel(loop, loop), max_step=2)
+            tool_calls=[
+                ToolRequest(id="call_1", tool_name="echo", params={"text": "hi"})
+            ],
+        ),
+        AssistantMessage(content="done"),
+    )
+    agent = _agent(model)
 
-        with self.assertRaises(MaxStepsExceeded):
-            agent.run("loop forever")
+    response = agent.run("say hi")
+
+    assert response.content == "done"
+    tool_messages = [m for m in agent.history if m.type == "tool"]
+    assert len(tool_messages) == 1
+    assert tool_messages[0].content == "hi"
+    assert tool_messages[0].tool_call_id == "call_1"
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_unknown_tool_is_reported_to_model() -> None:
+    model = FakeModel(
+        AssistantMessage(
+            content="",
+            tool_calls=[ToolRequest(id="call_1", tool_name="nope")],
+        ),
+        AssistantMessage(content="ok"),
+    )
+    agent = _agent(model)
+
+    agent.run("use nope")
+
+    tool_messages = [m for m in agent.history if m.type == "tool"]
+    assert tool_messages[0].content == "Unknown tool: nope"
+
+
+def test_history_is_reset_but_system_prompt_is_kept() -> None:
+    model = FakeModel(AssistantMessage(content="first"))
+    agent = _agent(model)
+    agent.run("hello")
+
+    agent.reset()
+
+    assert len(agent.history) == 1
+    assert agent.history[0].type == "system"
+
+
+def test_raises_when_max_step_exceeded() -> None:
+    loop = AssistantMessage(
+        content="",
+        tool_calls=[ToolRequest(id="call_1", tool_name="echo", params={})],
+    )
+    agent = _agent(FakeModel(loop, loop), max_step=2)
+
+    with pytest.raises(MaxStepsExceeded):
+        agent.run("loop forever")

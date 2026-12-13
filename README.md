@@ -54,7 +54,8 @@ uv run mini-agent "用 echo 重复：hello"
 uv run mini-agent           # 交互模式，/reset 清空上下文
 uv sync --extra web         # 首次使用 Web 接口时安装可选依赖
 uv run mini-agent-web       # 本地 Web 接口，默认 127.0.0.1:8000
-uv run python -m unittest discover -s tests -v
+uv sync --extra dev --extra web   # 首次运行测试时安装 pytest / httpx
+uv run pytest -v            # web 用例在未装 web extra 时会自动跳过
 ```
 
 ## 配置
