@@ -34,8 +34,12 @@ uv run mini-agent-web       # http://127.0.0.1:8000
 gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFIG` 会改为只读
 指定文件；`.env` 在启动时加载。
 
+启动目录下的 `AGENTS.md`（若存在）会作为项目级指令追加到基础 `system_prompt`
+之后，用于给 Agent 提供项目约定。
+
 - `[providers.*]`：`base_url`、`api_key_env`、`timeout`、`max_retries`。
-- `[agent]`：`provider`、`model`、`max_step`、`system_prompt`。
+- `[agent]`：`provider`、`model`、`max_step`、`system_prompt`（基础提示词，
+  会被启动目录的 `AGENTS.md` 追加）。
 - 环境变量覆盖：`MINI_AGENT_PROVIDER`、`MINI_AGENT_MODEL`、
   `MINI_AGENT_BASE_URL`、`MINI_AGENT_TIMEOUT`、`MINI_AGENT_MAX_RETRIES`、
   `MINI_AGENT_MAX_STEP`、`MINI_AGENT_SYSTEM_PROMPT`。

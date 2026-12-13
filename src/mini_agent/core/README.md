@@ -21,7 +21,7 @@
 | `model.py` | `ChatModel` / `StreamingChatModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
 | `history.py` | `HistoryStore` 端口 + `InMemoryHistoryStore` |
-| `config.py` | TOML 加载、合并与环境变量覆盖 |
+| `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
 | `errors.py` | `MiniAgentError` / `ConfigError` / `MaxStepsExceeded` |
 
 ## 端口

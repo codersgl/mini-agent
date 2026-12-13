@@ -10,7 +10,9 @@ from .errors import ConfigError
 
 DEFAULT_CONFIG_FILENAME = "config.toml"
 LOCAL_CONFIG_FILENAME = "config.local.toml"
+AGENTS_FILENAME = "AGENTS.md"
 DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
+DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 
 
 @dataclass
@@ -31,7 +33,7 @@ class ModelConfig:
 @dataclass
 class AgentConfig:
     max_step: int = 8
-    system_prompt: str = "You are a helpful assistant."
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT
 
 
 @dataclass
@@ -52,6 +54,18 @@ def resolve_config_paths(path: str | Path | None = None) -> list[Path]:
 
     base = Path.cwd()
     return [base / DEFAULT_CONFIG_FILENAME, base / LOCAL_CONFIG_FILENAME]
+
+
+def load_agents_prompt(directory: Path | None = None) -> str | None:
+    """读取启动目录下的 AGENTS.md，作为项目级系统提示词。
+
+    文件不存在或内容为空时返回 None。
+    """
+    path = (directory or Path.cwd()) / AGENTS_FILENAME
+    if not path.is_file():
+        return None
+    content = path.read_text(encoding="utf-8").strip()
+    return content or None
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -118,15 +132,18 @@ def load_settings(path: str | Path | None = None) -> Settings:
     if max_step <= 0:
         raise ConfigError("max_step 必须大于 0")
 
+    # 启动目录下的 AGENTS.md 作为项目级指令，追加到配置的基础系统提示词之后。
+    system_prompt = os.getenv("MINI_AGENT_SYSTEM_PROMPT") or agent_raw.get(
+        "system_prompt", DEFAULT_SYSTEM_PROMPT
+    )
+    if agents_prompt := load_agents_prompt():
+        system_prompt = f"{system_prompt}\n\n{agents_prompt}"
+
     return Settings(
         model=ModelConfig(
             model_name=os.getenv("MINI_AGENT_MODEL")
             or agent_raw.get("model", "deepseek-chat"),
             provider=provider,
         ),
-        agent=AgentConfig(
-            max_step=max_step,
-            system_prompt=os.getenv("MINI_AGENT_SYSTEM_PROMPT")
-            or agent_raw.get("system_prompt", "You are a helpful assistant."),
-        ),
+        agent=AgentConfig(max_step=max_step, system_prompt=system_prompt),
     )
