@@ -24,7 +24,7 @@ web/
 │   ├── markdown.css    # Markdown 排版、思考过程、代码块
 │   ├── tools.css       # 工具调用时间线
 │   ├── welcome.css     # 欢迎页与示例卡片
-│   ├── composer.css    # 输入框、排队提示、发送/停止、跳到最新
+│   ├── composer.css    # 输入框、上下文用量、思考强度、排队提示、发送/停止
 │   ├── overlays.css    # toast、遮罩、noscript
 │   └── responsive.css  # 响应式、动效降级与 keyframes
 └── js/
@@ -98,16 +98,17 @@ web/
   菜单：重命名（`PUT /sessions/{id}/title`）、重新生成标题
   （`POST /sessions/{id}/title`）与删除（`DELETE /sessions/{id}`）；删除当前
   会话后自动新建一个空会话。
-- 顶栏可切换思考强度（默认 / 关闭 / 低 / 中 / 高 / 最高），选择存入
-  `localStorage`，会话切换后通过 `PATCH /sessions/{id}/settings` 重新下发。
+- 输入框上方（上下文用量右侧）可切换思考强度（默认 / 关闭 / 低 / 中 / 高 /
+  最高），选择存入 `localStorage`，会话切换后通过
+  `PATCH /sessions/{id}/settings` 重新下发。
 - 输入框上方显示上下文用量进度条与 token 数：优先使用模型返回的真实 token 数，
   拿不到时退回估算（估算会带上工具 schema 开销）；`done` 事件会带回最新用量，
   超过 70% / 90% 时变色提醒，右侧「压缩」按钮调用上下文压缩。
 - 输入 `/` 弹出斜杠命令菜单，可用方向键与回车选择；`/compact` 压缩上下文，
   `/context` 查看用量，`/reset` 清空，`/help` 查看帮助。压缩后的历史在恢复时
   显示为「此前对话已压缩为摘要」分隔线。
-- 支持新对话（`Ctrl/⌘ K`）、重置上下文（需点击两次确认）、复制会话 ID、
-  亮/暗主题切换。
+- 支持新对话（`Ctrl/⌘ K`）、复制会话 ID、亮/暗主题切换；重置上下文通过
+  `/reset` 斜杠命令完成。
 - 历史中的工具调用按 `tool_call_id` 与结果配对后重新渲染。
 - 欢迎页示例卡片来自 `core/config.js` 的 `QUICK_PROMPTS`，点击后填入输入框。
 

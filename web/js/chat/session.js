@@ -141,7 +141,6 @@ export function setSessionLabel(sessionId) {
     els.sessionId.textContent = "—";
     els.sessionId.removeAttribute("title");
     els.copySession.disabled = true;
-    els.resetChat.disabled = true;
     return;
   }
 
@@ -149,7 +148,6 @@ export function setSessionLabel(sessionId) {
     sessionId.length > 10 ? `${sessionId.slice(0, 8)}…` : sessionId;
   els.sessionId.title = sessionId;
   els.copySession.disabled = false;
-  els.resetChat.disabled = state.streaming;
 }
 
 /* 用服务端生成的标题更新顶栏与页面标题。 */

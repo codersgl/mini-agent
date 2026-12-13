@@ -112,19 +112,6 @@
             </button>
             <h1 id="chatTitle">新对话</h1>
           </div>
-          <div class="header-actions">
-            <label class="reasoning-control" title="思考强度">
-              <span class="reasoning-label">思考</span>
-              <select id="reasoning" class="reasoning-select" aria-label="思考强度"></select>
-            </label>
-            <button id="resetChat" class="ghost-button" type="button" aria-label="重置上下文" disabled>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-                <path d="M4 10a8 8 0 1 1 2.3 6.2" />
-                <path d="M4 4v6h6" />
-              </svg>
-              <span>重置上下文</span>
-            </button>
-          </div>
         </header>
 
         <div class="messages" id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
@@ -135,26 +122,46 @@
               <path d="M12 5v14M6 13l6 6 6-6" />
             </svg>
           </button>
-          <div class="context-meter" id="contextMeter" role="group" aria-label="上下文用量">
-            <div
-              class="context-track"
-              id="contextTrack"
-              role="progressbar"
-              aria-label="上下文用量"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow="0"
-            >
-              <span class="context-fill" id="contextFill"></span>
+          <div class="composer-status">
+            <div class="context-meter" id="contextMeter" role="group" aria-label="上下文用量">
+              <div
+                class="context-track"
+                id="contextTrack"
+                role="progressbar"
+                aria-label="上下文用量"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
+                <span class="context-fill" id="contextFill"></span>
+              </div>
+              <span class="context-usage" id="contextLabel">上下文 0</span>
+              <button id="compactChat" class="context-compact" type="button" title="压缩上下文" aria-label="压缩上下文">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 7h16M4 12h10M4 17h7" />
+                  <path d="M16 14l3 3-3 3" />
+                </svg>
+                <span>压缩</span>
+              </button>
             </div>
-            <span class="context-usage" id="contextLabel">上下文 0</span>
-            <button id="compactChat" class="context-compact" type="button" title="压缩上下文" aria-label="压缩上下文">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M4 7h16M4 12h10M4 17h7" />
-                <path d="M16 14l3 3-3 3" />
-              </svg>
-              <span>压缩</span>
-            </button>
+            <div class="reasoning-control" id="reasoningControl">
+              <span class="reasoning-label">思考</span>
+              <button
+                id="reasoning"
+                class="reasoning-trigger"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-label="思考强度"
+                title="思考强度"
+              >
+                <span id="reasoningValue" class="reasoning-value">默认</span>
+                <svg class="reasoning-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </button>
+              <div id="reasoningMenu" class="reasoning-menu" role="listbox" aria-label="思考强度选项" hidden></div>
+            </div>
           </div>
           <div class="queue" id="queue" hidden>
             <span class="queue-label">本轮结束后发送</span>

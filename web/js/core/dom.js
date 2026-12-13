@@ -9,7 +9,6 @@ export const els = {
   sessionList: document.querySelector("#sessionList"),
   sessionId: document.querySelector("#sessionId"),
   copySession: document.querySelector("#copySession"),
-  resetChat: document.querySelector("#resetChat"),
   chatTitle: document.querySelector("#chatTitle"),
 
   themeToggle: document.querySelector("#themeToggle"),
@@ -17,6 +16,9 @@ export const els = {
   statusDot: document.querySelector("#statusDot"),
   statusText: document.querySelector("#statusText"),
   reasoning: document.querySelector("#reasoning"),
+  reasoningControl: document.querySelector("#reasoningControl"),
+  reasoningValue: document.querySelector("#reasoningValue"),
+  reasoningMenu: document.querySelector("#reasoningMenu"),
   contextMeter: document.querySelector("#contextMeter"),
   contextTrack: document.querySelector("#contextTrack"),
   contextFill: document.querySelector("#contextFill"),

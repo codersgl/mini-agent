@@ -51,6 +51,154 @@
   border-radius: 12px;
 }
 
+/* 输入框上方：左侧上下文用量，右侧思考强度 */
+
+.composer-status {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: min(var(--measure), 100%);
+  margin: 0 auto 8px;
+}
+
+.composer-status .context-meter {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  margin: 0;
+}
+
+.reasoning-control {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.reasoning-label {
+  color: var(--muted);
+  font-size: 12px;
+  user-select: none;
+}
+
+.reasoning-trigger {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 5px 8px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.reasoning-trigger:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+
+.reasoning-control.open .reasoning-trigger {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+}
+
+.reasoning-trigger:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.reasoning-value {
+  min-width: 2.2em;
+  text-align: left;
+}
+
+.reasoning-chevron {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.reasoning-control.open .reasoning-chevron {
+  transform: rotate(180deg);
+}
+
+/* 向上展开的竖向菜单（用 block 布局，避免 flex 方向被覆盖成横向） */
+.reasoning-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  display: block;
+  min-width: 138px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(32, 28, 18, 0.16);
+  animation: reasoning-pop 0.12s ease;
+}
+
+[data-theme="dark"] .reasoning-menu {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+@keyframes reasoning-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.reasoning-option {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.reasoning-option:hover {
+  background: var(--panel-2);
+}
+
+.reasoning-option.is-active {
+  color: var(--accent);
+}
+
+.reasoning-option-label {
+  flex: 1 1 auto;
+}
+
+.reasoning-check {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+}
+
+.reasoning-option.is-active .reasoning-check {
+  opacity: 1;
+}
+
 /* 上下文用量：进度条 + 用量文字 + 压缩按钮 */
 
 .context-meter {

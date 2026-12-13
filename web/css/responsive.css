@@ -35,27 +35,6 @@
     padding: 8px 14px;
   }
 
-  /* 窄屏只留图标；进入确认状态时改为显示文字。 */
-  .ghost-button {
-    padding: 8px;
-  }
-
-  .ghost-button span {
-    display: none;
-  }
-
-  .ghost-button.is-armed span {
-    display: inline;
-  }
-
-  .ghost-button.is-armed svg {
-    display: none;
-  }
-
-  .reasoning-control {
-    padding: 5px 6px;
-  }
-
   .reasoning-label {
     display: none;
   }

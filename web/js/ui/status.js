@@ -1,15 +1,10 @@
-/* 连接状态、生成状态与重置确认的界面反馈。 */
+/* 连接状态与生成状态的界面反馈。 */
 
 import { STREAMING_PLACEHOLDER } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 
 const IDLE_PLACEHOLDER = els.input.placeholder;
-const RESET_LABEL = els.resetChat.querySelector("span").textContent;
-const RESET_CONFIRM_LABEL = "再点一次确认清空";
-const RESET_CONFIRM_MS = 4000;
-
-let resetTimer = 0;
 
 export function setStreaming(value) {
   // 停止按钮即将隐藏，先记住焦点是否在它上面，结束后还给输入框。
@@ -23,7 +18,6 @@ export function setStreaming(value) {
   }
   els.send.hidden = value;
   els.stop.hidden = !value;
-  els.resetChat.disabled = value || !state.sessionId;
   els.newChat.disabled = value;
   els.reasoning.disabled = value;
   els.compactChat.disabled = value;
@@ -32,36 +26,12 @@ export function setStreaming(value) {
   // 流式增量会高频改动 text 节点；期间关闭 live 播报，结束时再一次性播报。
   els.messages.setAttribute("aria-live", value ? "off" : "polite");
 
-  if (value) {
-    disarmReset();
-  }
   if (focusWasOnStop) {
     els.input.focus();
   }
   if (focusWasOnSend) {
     els.input.focus();
   }
-}
-
-/* 重置上下文不可撤销：第一次点击只进入确认状态，第二次点击才执行。 */
-export function armReset() {
-  window.clearTimeout(resetTimer);
-  els.resetChat.classList.add("is-armed");
-  els.resetChat.querySelector("span").textContent = RESET_CONFIRM_LABEL;
-  els.resetChat.setAttribute("aria-label", RESET_CONFIRM_LABEL);
-  resetTimer = window.setTimeout(disarmReset, RESET_CONFIRM_MS);
-}
-
-export function disarmReset() {
-  window.clearTimeout(resetTimer);
-  resetTimer = 0;
-  els.resetChat.classList.remove("is-armed");
-  els.resetChat.querySelector("span").textContent = RESET_LABEL;
-  els.resetChat.setAttribute("aria-label", RESET_LABEL);
-}
-
-export function isResetArmed() {
-  return els.resetChat.classList.contains("is-armed");
 }
 
 export function setStatus(kind, text) {

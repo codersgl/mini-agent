@@ -3,7 +3,7 @@
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { compactContext } from "../chat/commands.js";
-import { resetSession, newChat } from "../chat/session.js";
+import { newChat } from "../chat/session.js";
 import { sendMessage, abortStreaming } from "../chat/stream.js";
 import { copyCode, copySessionId } from "./clipboard.js";
 import { autoResize, usePrompt } from "./composer.js";
@@ -15,7 +15,6 @@ import {
   initSlashMenu,
   updateSlashMenu,
 } from "./slash.js";
-import { armReset, disarmReset, isResetArmed } from "./status.js";
 import { applyTheme } from "./theme.js";
 
 export function bindEvents() {
@@ -47,14 +46,6 @@ export function bindEvents() {
   });
 
   els.newChat.addEventListener("click", newChat);
-  els.resetChat.addEventListener("click", () => {
-    if (isResetArmed()) {
-      disarmReset();
-      resetSession();
-    } else {
-      armReset();
-    }
-  });
   els.copySession.addEventListener("click", copySessionId);
   els.stop.addEventListener("click", abortStreaming);
   els.compactChat.addEventListener("click", compactContext);
@@ -104,7 +95,6 @@ export function bindEvents() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closeSidebar();
-      disarmReset();
     }
     const target = event.target;
     const typing =
