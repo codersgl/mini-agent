@@ -23,7 +23,7 @@ from .core.events import (
     ToolCallFinished,
     ToolCallStarted,
 )
-from .core.history import HistoryStore, InMemoryHistoryStore
+from .core.history import HistoryStore, InMemoryHistoryStore, SessionSummary
 from .core.messages import (
     AssistantMessage,
     Context,
@@ -69,6 +69,7 @@ __all__ = [
     "ReasoningEffortModel",
     "RunEvent",
     "RunFinished",
+    "SessionSummary",
     "Settings",
     "SqliteHistoryStore",
     "StreamingChatModel",

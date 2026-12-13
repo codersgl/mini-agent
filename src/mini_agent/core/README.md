@@ -16,12 +16,12 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `agent.py` | `Agent`：`run` / `run_stream` / `reset` / `compact` |
+| `agent.py` | `Agent`：`run` / `run_stream` / `reset` / `compact` / `suggest_title` |
 | `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage` |
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
 | `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()` 与 `ContextUsage` |
-| `history.py` | `HistoryStore` 端口 + `InMemoryHistoryStore` |
+| `history.py` | `HistoryStore` 端口、`SessionSummary`、`InMemoryHistoryStore` |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
 | `errors.py` | `MiniAgentError` / `ConfigError` |
 
@@ -35,6 +35,7 @@
 - `ToolControlModel.set_tools_enabled(enabled)`：可选接口，压缩摘要时临时关闭
   工具，避免模型发起工具调用。
 - `HistoryStore.load(session_id)` / `save(session_id, history)`：覆盖式历史存储。
+  另含 `get_title` / `set_title` / `exists` / `list_sessions` 管理会话标题与列表。
   核心只定义端口，内存实现也在本层。
 
 ## 主循环语义
@@ -92,6 +93,9 @@ provider 适配器会把 `reasoning_content` 回传给模型（DeepSeek 的要�
   界面上则显示为“上下文已压缩”分隔线而不是用户发言。
 - `Agent.set_reasoning_effort()` 归一化取值并下传给实现了
   `ReasoningEffortModel` 的模型。
+- `Agent.suggest_title()` 根据首条用户消息生成简短标题，不改变会话历史；与摘要
+  一样通过 `ToolControlModel` 临时关闭工具，纯文本返回后再清洗（去引号、限长）。
+  首条消息过长时会先截断再命名，标题长度上限取自 `title_max_chars` 配置。
 
 ## 消息序列化
 

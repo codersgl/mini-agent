@@ -15,6 +15,7 @@ DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 DEFAULT_CONTEXT_WINDOW = 131_072
 DEFAULT_COMPACT_KEEP_RECENT = 4
+DEFAULT_TITLE_MAX_CHARS = 20
 
 # 与 OpenAI 兼容接口的 ``reasoning_effort`` 取值保持一致。
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -79,6 +80,8 @@ class AgentConfig:
     context_window: int = DEFAULT_CONTEXT_WINDOW
     # 压缩上下文时保留的最近对话轮数。
     compact_keep_recent: int = DEFAULT_COMPACT_KEEP_RECENT
+    # 会话自动命名标题的最大字符数。
+    title_max_chars: int = DEFAULT_TITLE_MAX_CHARS
 
 
 @dataclass
@@ -194,6 +197,11 @@ def load_settings(path: str | Path | None = None) -> Settings:
         or agent_raw.get("compact_keep_recent", DEFAULT_COMPACT_KEEP_RECENT),
         "compact_keep_recent",
     )
+    title_max_chars = _positive_int(
+        os.getenv("MINI_AGENT_TITLE_MAX_CHARS")
+        or agent_raw.get("title_max_chars", DEFAULT_TITLE_MAX_CHARS),
+        "title_max_chars",
+    )
 
     return Settings(
         model=ModelConfig(
@@ -206,5 +214,6 @@ def load_settings(path: str | Path | None = None) -> Settings:
             reasoning_effort=reasoning_effort,
             context_window=context_window,
             compact_keep_recent=compact_keep_recent,
+            title_max_chars=title_max_chars,
         ),
     )

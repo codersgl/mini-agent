@@ -52,6 +52,20 @@ COMPACT_INSTRUCTION = (
 )
 SUMMARY_PREFIX = "以下是此前对话的压缩摘要，供继续对话参考："
 
+TITLE_SYSTEM_PROMPT = (
+    "你是一个对话命名助手。请根据用户的第一条消息，为这次对话取一个简短的标题。"
+)
+TITLE_INSTRUCTION = (
+    "请为下面这条用户消息生成一个标题。要求：\n"
+    "1. 概括对话主题，简洁、具体，让人一眼看出在聊什么。\n"
+    "2. 不超过 {max_chars} 个字符，不要以标点结尾。\n"
+    "3. 只输出标题本身，不要加引号、解释或任何多余内容。\n"
+    "4. 不要调用任何工具。\n\n"
+    "用户消息：\n{message}"
+)
+# 生成标题时只取首条用户消息的前若干字符，避免超长首消息把标题提示词撑爆。
+TITLE_INPUT_MAX_CHARS = 1000
+
 
 @dataclass(kw_only=True)
 class CompactResult:
@@ -153,6 +167,41 @@ class Agent:
             after=after,
             summary=summary,
         )
+
+    def suggest_title(self, max_chars: int | None = None) -> str:
+        """根据首条用户消息生成一个简短标题；不改变会话历史。
+
+        复用当前模型（生成时临时关闭工具），失败时抛 :class:`MiniAgentError`，
+        由接口层决定是否落盘或忽略。``max_chars`` 为空时使用配置项
+        ``title_max_chars``。
+        """
+        limit = max_chars if max_chars is not None else self._config.title_max_chars
+        first = next(
+            (
+                message
+                for message in self._history
+                if isinstance(message, UserMessage) and message.content.strip()
+            ),
+            None,
+        )
+        if first is None:
+            raise MiniAgentError("没有可用于生成标题的用户消息")
+
+        # 首条消息可能很长（粘贴的日志/代码），截断后再作为提示词输入。
+        snippet = _truncate_text(first.content.strip(), TITLE_INPUT_MAX_CHARS)
+        prompt = [
+            SystemMessage(content=TITLE_SYSTEM_PROMPT),
+            UserMessage(
+                content=TITLE_INSTRUCTION.format(
+                    max_chars=limit, message=snippet
+                )
+            ),
+        ]
+        response = self._plain_completion(prompt)
+        title = _clean_title(response.content, limit)
+        if not title:
+            raise MiniAgentError("模型没有返回可用的标题")
+        return title
 
     def run(self, message: str) -> AssistantMessage:
         """执行一轮对话，返回最终的 assistant 消息。
@@ -257,19 +306,25 @@ class Agent:
                 content=f"{COMPACT_INSTRUCTION}\n\n--- 对话记录 ---\n{transcript}"
             ),
         ]
-        # 摘要只需要纯文本：支持时临时关闭工具，避免模型又发起工具调用。
-        tool_control = self.model if isinstance(self.model, ToolControlModel) else None
-        if tool_control is not None:
-            tool_control.set_tools_enabled(False)
-        try:
-            response = self.model(prompt)
-        finally:
-            if tool_control is not None:
-                tool_control.set_tools_enabled(True)
+        response = self._plain_completion(prompt)
         summary = (response.content or "").strip()
         if not summary:
             raise MiniAgentError("模型没有返回可用的摘要，上下文未压缩")
         return summary
+
+    def _plain_completion(self, prompt: Sequence[Context]) -> AssistantMessage:
+        """纯粹要文本的调用（摘要、标题）：支持时临时关闭工具。
+
+        避免模型在生成摘要或标题时又发起工具调用。
+        """
+        tool_control = self.model if isinstance(self.model, ToolControlModel) else None
+        if tool_control is not None:
+            tool_control.set_tools_enabled(False)
+        try:
+            return self.model(prompt)
+        finally:
+            if tool_control is not None:
+                tool_control.set_tools_enabled(True)
 
 
 def _split_turns(messages: Sequence[Context]) -> list[list[Context]]:
@@ -303,3 +358,26 @@ def _render_transcript(messages: Sequence[Context]) -> str:
         else:
             blocks.append(f"[{message.type}]\n{message.content}")
     return "\n\n".join(blocks)
+
+
+_QUOTE_CHARS = "\"'`“”‘’《》「」"
+_TRAILING_PUNCT = "。．.！!？?；;，,、 "
+
+
+def _truncate_text(text: str, limit: int) -> str:
+    """把过长文本截断到 ``limit`` 个字符，超出时追加省略号。"""
+    if limit > 0 and len(text) > limit:
+        return text[:limit].rstrip() + "…"
+    return text
+
+
+def _clean_title(raw: str, max_chars: int) -> str:
+    """清洗模型返回的标题：去引号、折叠空白、去掉结尾标点并限长。"""
+    text = (raw or "").strip()
+    text = text.strip(_QUOTE_CHARS).strip()
+    text = " ".join(text.split())
+    text = text.rstrip(_TRAILING_PUNCT).strip()
+    chars = list(text)
+    if max_chars > 0 and len(chars) > max_chars:
+        text = "".join(chars[:max_chars]).strip()
+    return text

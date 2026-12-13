@@ -8,6 +8,8 @@
 - 可插拔模型：内置 OpenAI 兼容适配器，可替换为其他 provider。
 - 内置文件、搜索与 Shell 工具，支持自行扩展。
 - 会话历史可持久化到 SQLite，支持跨进程与刷新恢复。
+- 会话自动命名：首个回合后由模型生成简短标题并持久化，侧栏按最近更新列出
+  历史会话、可点击切换，标题也可手动修改或重新生成。
 - 零构建 Web 前端，支持流式输出、Markdown 渲染、思考过程与工具调用时间线，可随时停止生成。
 - 思考强度可切换（默认 / 关闭 / 低 / 中 / 高 / 最高），并按 provider 映射参数。
 - 实时显示上下文窗口用量（近似 tokens），接近上限时提示，可一键压缩。
@@ -47,12 +49,14 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
     留空使用模型默认。DeepSeek 会自动映射 `thinking` 开关。
   - `context_window`：上下文窗口大小（tokens），用于用量显示与压缩提示。
   - `compact_keep_recent`：`/compact` 时保留的最近对话轮数。
+  - `title_max_chars`：会话自动命名标题的最大字符数（默认 20）。
 - 主循环不设步数上限：模型不再请求工具时结束；CLI 用 `Ctrl+C`、Web 用停止按钮
   可随时中断，中断后的历史仍可继续使用。
 - 环境变量覆盖：`MINI_AGENT_PROVIDER`、`MINI_AGENT_MODEL`、
   `MINI_AGENT_BASE_URL`、`MINI_AGENT_TIMEOUT`、`MINI_AGENT_MAX_RETRIES`、
   `MINI_AGENT_SYSTEM_PROMPT`、`MINI_AGENT_REASONING_EFFORT`、
-  `MINI_AGENT_CONTEXT_WINDOW`、`MINI_AGENT_COMPACT_KEEP_RECENT`。
+  `MINI_AGENT_CONTEXT_WINDOW`、`MINI_AGENT_COMPACT_KEEP_RECENT`、
+  `MINI_AGENT_TITLE_MAX_CHARS`。
 
 ## 内置工具
 

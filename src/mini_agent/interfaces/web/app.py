@@ -25,6 +25,22 @@ class ChatRequest(BaseModel):
 
 class SessionInfo(BaseModel):
     session_id: str
+    title: str | None = None
+
+
+class SessionSummaryInfo(BaseModel):
+    session_id: str
+    title: str | None = None
+    updated_at: str | None = None
+
+
+class TitleInfo(BaseModel):
+    session_id: str
+    title: str | None = None
+
+
+class TitleUpdate(BaseModel):
+    title: str
 
 
 class ContextInfo(BaseModel):
@@ -46,6 +62,7 @@ class ChatResponse(BaseModel):
     content: str
     messages: list[dict[str, Any]]
     usage: ContextInfo
+    title: str | None = None
 
 
 class CompactResponse(BaseModel):
@@ -77,6 +94,43 @@ def create_app(
         # 会话按需创建：首次访问（发消息、改设置或查用量）时才恢复历史并构造 Agent。
         return SessionInfo(session_id=uuid.uuid4().hex)
 
+    @app.get("/sessions", response_model=list[SessionSummaryInfo])
+    def list_sessions() -> list[SessionSummaryInfo]:
+        return [
+            SessionSummaryInfo(
+                session_id=item.session_id,
+                title=item.title,
+                updated_at=item.updated_at,
+            )
+            for item in manager.list_sessions()
+        ]
+
+    @app.get("/sessions/{session_id}", response_model=SessionInfo)
+    def get_session(session_id: str) -> SessionInfo:
+        return SessionInfo(session_id=session_id, title=manager.get_title(session_id))
+
+    @app.put("/sessions/{session_id}/title", response_model=TitleInfo)
+    def set_session_title(session_id: str, body: TitleUpdate) -> TitleInfo:
+        title = body.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="标题不能为空")
+        if not manager.has_session(session_id):
+            raise HTTPException(status_code=404, detail="会话不存在")
+        manager.set_title(session_id, title)
+        return TitleInfo(session_id=session_id, title=title)
+
+    @app.post("/sessions/{session_id}/title", response_model=TitleInfo)
+    def regenerate_session_title(session_id: str) -> TitleInfo:
+        session = manager.get(session_id)
+        with session.lock:
+            title = manager.regenerate_title(session_id, session.agent)
+        if title is None:
+            raise HTTPException(
+                status_code=400,
+                detail="无法生成标题：会话可能还没有用户消息",
+            )
+        return TitleInfo(session_id=session_id, title=title)
+
     @app.post("/sessions/{session_id}/messages", response_model=ChatResponse)
     def send_message(session_id: str, body: ChatRequest) -> ChatResponse:
         session = manager.get(session_id)
@@ -86,12 +140,14 @@ def create_app(
             except MiniAgentError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             manager.save(session_id, session.agent)
+            title = manager.ensure_title(session_id, session.agent)
             messages = [message.to_dict() for message in session.agent.history]
             usage = session.agent.context_usage()
         return ChatResponse(
             content=reply.content,
             messages=messages,
             usage=ContextInfo(**usage.to_dict()),
+            title=title,
         )
 
     @app.get("/sessions/{session_id}/messages")
@@ -157,7 +213,8 @@ def create_app(
 
     @app.post("/sessions/{session_id}/messages/stream")
     def stream_message(session_id: str, body: ChatRequest) -> StreamingResponse:
-        """SSE：逐条推送 ``text`` / ``tool_call`` / ``tool_result`` / ``done``。"""
+        """SSE：逐条推送 ``text`` / ``tool_call`` / ``tool_result`` / ``done``，
+        回合结束后追加一个 ``title`` 事件（会话标题）。"""
         session = manager.get(session_id)
 
         def events() -> Iterator[str]:
@@ -166,6 +223,11 @@ def create_app(
                 try:
                     for event in stream:
                         yield _sse(event.to_dict())
+                    # 回合正常结束后再生成标题，用独立事件下发，
+                    # 避免标题生成的耗时拖慢 done 事件。
+                    title = manager.ensure_title(session_id, session.agent)
+                    if title:
+                        yield _sse({"type": "title", "title": title})
                 except MiniAgentError as exc:
                     yield _sse({"type": "error", "detail": str(exc)})
                 finally:

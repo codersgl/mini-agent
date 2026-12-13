@@ -11,6 +11,7 @@ from mini_agent import (
     MiniAgentError,
     TextChunk,
 )
+from mini_agent.core.agent import TITLE_SYSTEM_PROMPT
 from mini_agent.storage import SqliteHistoryStore
 from mini_agent.tools import ToolRegistry
 
@@ -47,6 +48,48 @@ class StreamingEchoModel:
         yield TextChunk(text="echo:")
         yield TextChunk(text=last.content)
         yield MessageDone(message=AssistantMessage(content=text))
+
+
+class NamingModel:
+    """标题提示返回固定标题，其余消息回显。"""
+
+    def __init__(self, title: str = "项目结构概览") -> None:
+        self.title = title
+
+    def __call__(self, messages):
+        if messages and messages[0].content == TITLE_SYSTEM_PROMPT:
+            return AssistantMessage(content=self.title)
+        last = next(m for m in reversed(messages) if m.type == "user")
+        return AssistantMessage(content=f"echo:{last.content}")
+
+
+class StreamingNamingModel(NamingModel):
+    """同时支持流式回复与标题生成（可调用）。"""
+
+    def stream(self, messages):
+        last = next(m for m in reversed(messages) if m.type == "user")
+        text = f"echo:{last.content}"
+        yield TextChunk(text="echo:")
+        yield TextChunk(text=last.content)
+        yield MessageDone(message=AssistantMessage(content=text))
+
+
+class FailingTitleModel:
+    """标题提示抛异常，普通消息回显：验证命名失败不影响主流程。"""
+
+    def __call__(self, messages):
+        if messages and messages[0].content == TITLE_SYSTEM_PROMPT:
+            raise RuntimeError("title backend down")
+        last = next(m for m in reversed(messages) if m.type == "user")
+        return AssistantMessage(content=f"echo:{last.content}")
+
+
+class StreamingFailingTitleModel(FailingTitleModel):
+    def stream(self, messages):
+        last = next(m for m in reversed(messages) if m.type == "user")
+        yield TextChunk(text="echo:")
+        yield TextChunk(text=last.content)
+        yield MessageDone(message=AssistantMessage(content=f"echo:{last.content}"))
 
 
 def _parse_sse(body: str) -> list[dict]:
@@ -303,3 +346,140 @@ def test_compact_endpoint_is_noop_with_few_turns(make_client) -> None:
     body = response.json()
     assert body["compacted"] is False
     assert not any(message["type"] == "summary" for message in body["messages"])
+
+
+def test_first_message_generates_title(make_client) -> None:
+    client = make_client(NamingModel("项目结构概览"))
+    session_id = _new_session(client)
+
+    body = client.post(
+        f"/sessions/{session_id}/messages", json={"message": "看看项目结构"}
+    ).json()
+
+    assert body["title"] == "项目结构概览"
+    assert client.get(f"/sessions/{session_id}").json()["title"] == "项目结构概览"
+
+    listing = client.get("/sessions").json()
+    entry = next(item for item in listing if item["session_id"] == session_id)
+    assert entry["title"] == "项目结构概览"
+
+
+def test_title_stays_stable_across_turns(make_client) -> None:
+    client = make_client(NamingModel("第一标题"))
+    session_id = _new_session(client)
+
+    first = client.post(
+        f"/sessions/{session_id}/messages", json={"message": "第一句"}
+    ).json()
+    second = client.post(
+        f"/sessions/{session_id}/messages", json={"message": "第二句"}
+    ).json()
+
+    assert first["title"] == "第一标题"
+    assert second["title"] == "第一标题"
+
+
+def test_manual_and_regenerated_title(make_client) -> None:
+    client = make_client(NamingModel("自动标题"))
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    put = client.put(
+        f"/sessions/{session_id}/title", json={"title": "手动标题"}
+    )
+    assert put.status_code == 200
+    assert put.json()["title"] == "手动标题"
+    assert client.get(f"/sessions/{session_id}").json()["title"] == "手动标题"
+
+    regen = client.post(f"/sessions/{session_id}/title")
+    assert regen.status_code == 200
+    assert regen.json()["title"] == "自动标题"
+
+
+def test_empty_manual_title_is_rejected(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.put(f"/sessions/{session_id}/title", json={"title": "   "})
+
+    assert response.status_code == 400
+
+
+def test_generate_title_without_user_message_fails(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.post(f"/sessions/{session_id}/title")
+
+    assert response.status_code == 400
+
+
+def test_stream_emits_title_event(make_client) -> None:
+    client = make_client(StreamingNamingModel("流式标题"))
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages/stream", json={"message": "hi"}
+    )
+
+    events = _parse_sse(response.text)
+    assert [e["type"] for e in events] == ["text", "text", "done", "title"]
+    assert events[-1]["title"] == "流式标题"
+    assert client.get(f"/sessions/{session_id}").json()["title"] == "流式标题"
+
+
+def test_stream_done_event_does_not_carry_title(make_client) -> None:
+    client = make_client(StreamingNamingModel("流式标题"))
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages/stream", json={"message": "hi"}
+    )
+
+    events = _parse_sse(response.text)
+    done = next(e for e in events if e["type"] == "done")
+    assert "title" not in done
+
+
+def test_title_generation_failure_does_not_break_turn(make_client) -> None:
+    client = make_client(FailingTitleModel())
+    session_id = _new_session(client)
+
+    body = client.post(
+        f"/sessions/{session_id}/messages", json={"message": "hi"}
+    ).json()
+
+    assert body["content"] == "echo:hi"
+    assert body["title"] is None
+    # 主流程不受影响：历史仍然落盘。
+    messages = client.get(f"/sessions/{session_id}/messages").json()
+    assert any(message["type"] == "assistant" for message in messages)
+
+
+def test_stream_title_failure_still_emits_done(make_client) -> None:
+    client = make_client(StreamingFailingTitleModel())
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages/stream", json={"message": "hi"}
+    )
+
+    events = _parse_sse(response.text)
+    types = [e["type"] for e in events]
+    assert "done" in types
+    assert "title" not in types
+    messages = client.get(f"/sessions/{session_id}/messages").json()
+    assert any(message["type"] == "assistant" for message in messages)
+
+
+def test_set_title_on_unknown_session_returns_404(make_client) -> None:
+    client = make_client()
+
+    response = client.put(
+        "/sessions/does-not-exist/title", json={"title": "幽灵标题"}
+    )
+
+    assert response.status_code == 404
+    # 不应因此冒出幽灵会话。
+    listing = client.get("/sessions").json()
+    assert all(item["session_id"] != "does-not-exist" for item in listing)

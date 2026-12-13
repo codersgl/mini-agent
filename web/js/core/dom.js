@@ -6,6 +6,7 @@ export const els = {
   menuToggle: document.querySelector("#menuToggle"),
   newChat: document.querySelector("#newChat"),
   newChatKey: document.querySelector("#newChatKey"),
+  sessionList: document.querySelector("#sessionList"),
   sessionId: document.querySelector("#sessionId"),
   copySession: document.querySelector("#copySession"),
   resetChat: document.querySelector("#resetChat"),

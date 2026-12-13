@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -13,7 +14,10 @@ from dataclasses import dataclass, field
 from ...bootstrap import build_agent
 from ...core.agent import Agent
 from ...core.config import Settings
-from ...core.history import HistoryStore
+from ...core.errors import MiniAgentError
+from ...core.history import HistoryStore, SessionSummary
+
+logger = logging.getLogger(__name__)
 
 AgentFactory = Callable[..., Agent]
 
@@ -55,6 +59,65 @@ class SessionManager:
     def save(self, session_id: str, agent: Agent) -> None:
         """覆盖写入历史；调用方需持有该会话的锁。"""
         self._store.save(session_id, agent.history)
+
+    def get_title(self, session_id: str) -> str | None:
+        """返回会话标题；未命名或会话不存在时返回 None。"""
+        return self._store.get_title(session_id)
+
+    def has_session(self, session_id: str) -> bool:
+        """会话是否存在（已有历史或标题）。"""
+        return self._store.exists(session_id)
+
+    def set_title(self, session_id: str, title: str | None) -> None:
+        """手动设置（或清除）会话标题。"""
+        self._store.set_title(session_id, title)
+
+    def list_sessions(self) -> list[SessionSummary]:
+        """按最近更新时间倒序列出所有会话。"""
+        return self._store.list_sessions()
+
+    def ensure_title(
+        self,
+        session_id: str,
+        agent: Agent,
+        *,
+        max_chars: int | None = None,
+    ) -> str | None:
+        """已有标题则直接返回，否则根据首条用户消息生成并落盘。
+
+        调用方需持有该会话的锁。返回 None 表示暂无法生成（如还没有用户消息，
+        或模型出错）——标题属于附加信息，失败不影响主流程。
+        """
+        try:
+            existing = self._store.get_title(session_id)
+        except Exception:  # 标题读取失败也不能影响主流程
+            logger.exception("读取会话标题时出错：session=%s", session_id)
+            existing = None
+        if existing:
+            return existing
+        return self.regenerate_title(session_id, agent, max_chars=max_chars)
+
+    def regenerate_title(
+        self,
+        session_id: str,
+        agent: Agent,
+        *,
+        max_chars: int | None = None,
+    ) -> str | None:
+        """强制根据首条用户消息重新生成标题并落盘；失败时返回 None。"""
+        try:
+            title = agent.suggest_title(max_chars=max_chars)
+        except MiniAgentError:
+            return None
+        except Exception:  # 标题生成失败不能影响主流程
+            logger.exception("生成会话标题时出错：session=%s", session_id)
+            return None
+        try:
+            self._store.set_title(session_id, title)
+        except Exception:  # 落盘失败也不能影响主流程
+            logger.exception("保存会话标题时出错：session=%s", session_id)
+            return None
+        return title
 
     def reset(self, session_id: str) -> None:
         session = self.get(session_id)

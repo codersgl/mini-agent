@@ -24,8 +24,12 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | 方法与路径 | 说明 |
 | --- | --- |
 | `POST /sessions` | 创建会话，返回 `session_id`（首次发消息时才构造 Agent） |
-| `POST /sessions/{id}/messages` | 发送消息，返回回复、完整上下文与 `usage` |
-| `POST /sessions/{id}/messages/stream` | SSE 流式输出 |
+| `GET /sessions` | 按最近更新时间倒序列出所有会话 `{session_id, title, updated_at}` |
+| `GET /sessions/{id}` | 读取会话信息 `{session_id, title}` |
+| `PUT /sessions/{id}/title` | 手动设置会话标题 `{title}`（空标题返回 400，会话不存在返回 404） |
+| `POST /sessions/{id}/title` | 根据首条用户消息重新生成标题并返回 |
+| `POST /sessions/{id}/messages` | 发送消息，返回回复、完整上下文、`usage` 与 `title` |
+| `POST /sessions/{id}/messages/stream` | SSE 流式输出（回合结束后追加独立的 `title` 事件） |
 | `GET /sessions/{id}/messages` | 读取会话上下文（含 system / summary 消息） |
 | `GET /sessions/{id}/context` | 估算的上下文用量 `{tokens, limit, percent}` |
 | `GET /sessions/{id}/settings` | 读取 `reasoning_effort` 与 `context_window` |
@@ -44,6 +48,7 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
 | `done` | `message`、`usage` | 本轮结束，`usage` 为上下文用量 |
+| `title` | `title` | 回合结束后生成的会话标题（仅在有新标题时出现） |
 | `error` | `detail` | 开始推送后出错 |
 
 `reasoning` 事件仅在 provider 返回 `reasoning_content`（如 DeepSeek）时出现；
@@ -57,6 +62,14 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
   因此保持 **单 worker**（`uvicorn` 默认值）。
 - 每个成功回合后 `manager.save()` 覆盖写入 `SqliteHistoryStore`（默认
   `sessions.db`）。
+- 会话自动命名：首个回合结束时，若尚无标题，用同一模型根据首条用户消息生成
+  一个简短标题（`Agent.suggest_title`，生成时临时关闭工具，且对超长首消息截断
+  后再命名）并落盘；标题存在于 `session_history.title` 列，独立于消息，覆盖写
+  历史不会清掉。标题通过 `ChatResponse.title` 或流式的独立 `title` 事件返回，
+  也可通过 `PUT`/`POST /title` 手动设置或重新生成。生成失败不影响主流程。
+  > 说明：非流式 `POST /messages` 在返回前同步生成标题，会给**首个回合**额外增加
+  > 一次模型往返；流式端点把标题放在 `done` 之后，不拖慢回复。追求低延迟的
+  > 客户端建议使用流式端点。
 - `compact` 用同一模型生成较早轮次的摘要，把摘要存为 `summary` 消息并保留
   最近若干轮；前端 `/compact` 与“压缩”按钮共用该端点。
 - `settings` 的思考强度是运行时状态，Web 前端用 `localStorage` 记住选择，

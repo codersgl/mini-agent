@@ -21,3 +21,5 @@ system_prompt = "You are a helpful assistant."
 context_window = 131072
 # /compact 压缩时保留的最近对话轮数
 compact_keep_recent = 4
+# 会话自动命名标题的最大字符数
+# title_max_chars = 20

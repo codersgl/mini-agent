@@ -187,3 +187,91 @@ def test_store_round_trip_through_serialization() -> None:
     ]
 
     assert _agent(restored).history == first.history
+
+
+def test_title_defaults_to_none(store: SqliteHistoryStore) -> None:
+    assert store.get_title("none") is None
+
+
+def test_exists_reflects_saved_sessions_and_titles(
+    store: SqliteHistoryStore,
+) -> None:
+    assert store.exists("nope") is False
+
+    store.save("a", [UserMessage(content="hi")])
+    assert store.exists("a") is True
+
+    # 仅标题（尚无消息）也算存在。
+    store.set_title("b", "仅标题")
+    assert store.exists("b") is True
+
+
+def test_set_and_get_title_survives_message_save(store: SqliteHistoryStore) -> None:
+    store.save("s1", [UserMessage(content="hi")])
+    store.set_title("s1", "项目结构概览")
+
+    assert store.get_title("s1") == "项目结构概览"
+
+    # 覆盖写历史不应清掉标题。
+    store.save("s1", [UserMessage(content="again")])
+    assert store.get_title("s1") == "项目结构概览"
+
+
+def test_set_title_on_unknown_session_keeps_empty_history(
+    store: SqliteHistoryStore,
+) -> None:
+    store.set_title("s2", "仅标题")
+
+    assert store.get_title("s2") == "仅标题"
+    assert store.load("s2") == []
+
+
+def test_clear_title(store: SqliteHistoryStore) -> None:
+    store.set_title("s3", "临时标题")
+    store.set_title("s3", None)
+
+    assert store.get_title("s3") is None
+
+
+def test_list_sessions_includes_titles(store: SqliteHistoryStore) -> None:
+    store.save("a", [UserMessage(content="a")])
+    store.set_title("a", "会话 A")
+    store.save("b", [UserMessage(content="b")])
+    store.set_title("b", "会话 B")
+
+    sessions = store.list_sessions()
+    titles = {item.session_id: item.title for item in sessions}
+
+    assert titles == {"a": "会话 A", "b": "会话 B"}
+
+
+def test_migrates_legacy_db_without_title_column(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session_history ("
+        "session_id TEXT PRIMARY KEY, "
+        "messages TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+    )
+    conn.execute(
+        "INSERT INTO session_history (session_id, messages) VALUES ('s1', '[]')"
+    )
+    conn.commit()
+    conn.close()
+
+    store = SqliteHistoryStore(path)
+    store.set_title("s1", "旧库标题")
+
+    assert store.get_title("s1") == "旧库标题"
+    assert store.load("s1") == []
+
+
+def test_in_memory_store_supports_titles() -> None:
+    store = InMemoryHistoryStore()
+    store.set_title("s1", "标题")
+
+    assert store.get_title("s1") == "标题"
+    assert [item.session_id for item in store.list_sessions()] == ["s1"]

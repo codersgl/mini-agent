@@ -28,7 +28,7 @@ import {
   stopThinking,
 } from "./messages.js";
 import { handleSlashCommand } from "./commands.js";
-import { createNewSession } from "./session.js";
+import { applyTitle, createNewSession, refreshSessionList } from "./session.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
 
 /* 中断当前流式请求；未在生成时为无操作。 */
@@ -377,6 +377,14 @@ function handleEvent(event, ctx) {
       ctx.reasoningText = "";
       break;
     }
+
+    case "title":
+      // 首个回合结束后由服务端生成会话标题：更新顶栏并刷新侧栏列表。
+      if (event.title) {
+        applyTitle(event.title);
+        refreshSessionList();
+      }
+      break;
 
     case "error":
       stopThinking(ctx);
