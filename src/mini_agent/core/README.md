@@ -16,10 +16,11 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `agent.py` | `Agent`：`run` / `run_stream` / `reset` |
-| `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse` |
-| `model.py` | `ChatModel` / `StreamingChatModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
+| `agent.py` | `Agent`：`run` / `run_stream` / `reset` / `compact` |
+| `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage` |
+| `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
+| `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()` 与 `ContextUsage` |
 | `history.py` | `HistoryStore` 端口 + `InMemoryHistoryStore` |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
 | `errors.py` | `MiniAgentError` / `ConfigError` |
@@ -29,6 +30,10 @@
 - `ChatModel.__call__(messages) -> AssistantMessage`：Agent 依赖的最小模型接口。
 - `StreamingChatModel.stream(messages) -> Iterator[ModelEvent]`：可选流式接口；
   `Agent.run_stream` 检测到实现时优先使用。
+- `ReasoningEffortModel.set_reasoning_effort(effort)`：可选接口，运行期切换思考
+  强度；不实现时 `Agent` 只记录设置值。
+- `ToolControlModel.set_tools_enabled(enabled)`：可选接口，压缩摘要时临时关闭
+  工具，避免模型发起工具调用。
 - `HistoryStore.load(session_id)` / `save(session_id, history)`：覆盖式历史存储。
   核心只定义端口，内存实现也在本层。
 
@@ -68,18 +73,31 @@
 | `reasoning` | `text` | 增量思考过程；不写入最终回复，也不持久化 |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
-| `done` | `message` | 一轮结束，携带完整 assistant 消息 |
+| `done` | `message`、`usage` | 一轮结束，携带完整 assistant 消息与上下文用量 |
 
 `ReasoningDelta` 只在 provider 返回 `reasoning_content`（DeepSeek 等）时出现，
-用于展示思考过程；它不会进入 `AssistantMessage.content` 或历史。
+用于展示思考过程；它不会进入 `AssistantMessage.content`。带工具调用时，
+provider 适配器会把 `reasoning_content` 回传给模型（DeepSeek 的要求）。
 
-`RunEvent.to_dict()` 可直接 JSON 化。Web 层额外定义了 `error` 事件，不属于核心事件。
+`RunEvent.to_dict()` 可直接 JSON 化；`done` 的 `usage` 含 `tokens` / `limit` /
+`percent`。Web 层额外定义了 `error` 事件，不属于核心事件。
+
+## 上下文用量与压缩
+
+- `Agent.context_usage()` 用 `tokens.py` 的字符级启发式估算，不依赖 tokenizer，
+  只用于展示与判断，不参与计费。
+- `Agent.compact(keep_recent=None)` 按用户消息切分轮次，把较早的轮次交给模型
+  生成摘要，保留最近若干轮原文；工具调用与结果不会被拆开。
+- 摘要存为 `SummaryMessage`，恢复历史时保留，发给模型时并入 system 消息，
+  界面上则显示为“上下文已压缩”分隔线而不是用户发言。
+- `Agent.set_reasoning_effort()` 归一化取值并下传给实现了
+  `ReasoningEffortModel` 的模型。
 
 ## 消息序列化
 
 `Context.to_dict()` / `Context.from_dict()` 是与框架无关的序列化：assistant 额外
-带 `tool_calls`，tool 额外带 `tool_call_id`，未知 `type` 抛 `ValueError`。
-`SqliteHistoryStore` 即按此 JSON 落盘。
+带 `tool_calls` 与非空 `reasoning_content`，tool 额外带 `tool_call_id`，
+summary 仅带内容，未知 `type` 抛 `ValueError`。`SqliteHistoryStore` 即按此 JSON 落盘。
 
 ## 测试
 

@@ -3,7 +3,18 @@
 export const STORAGE_KEYS = {
   session: "mini-agent:session",
   theme: "mini-agent:theme",
+  reasoning: "mini-agent:reasoning",
 };
+
+/* 思考强度选项；value 为空表示交给模型默认行为。 */
+export const REASONING_OPTIONS = [
+  { value: "", label: "默认" },
+  { value: "none", label: "关闭" },
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+  { value: "max", label: "最高" },
+];
 
 /* 生成过程中的输入框占位文案：提示回车可以排队发送下一条。 */
 export const STREAMING_PLACEHOLDER = "继续输入，回车排队发送下一条…";

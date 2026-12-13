@@ -6,6 +6,8 @@ import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { readStorage, writeStorage } from "../core/storage.js";
 import { focusInput } from "../ui/composer.js";
+import { refreshContextUsage } from "../ui/context.js";
+import { syncReasoning } from "../ui/reasoning.js";
 import { closeSidebar } from "../ui/sidebar.js";
 import {
   markConnectionError,
@@ -25,6 +27,8 @@ export async function bootstrapSession() {
     try {
       const response = await api(`/sessions/${encodeURIComponent(stored)}/messages`);
       renderHistory(await response.json());
+      await syncReasoning();
+      await refreshContextUsage();
       setStatus("online", "本地接口在线");
     } catch (error) {
       markConnectionError(error);
@@ -53,6 +57,9 @@ export async function createNewSession({ greeting = true } = {}) {
   setSessionLabel(state.sessionId);
   clearMessages({ welcome: true });
   setStatus("online", "本地接口在线");
+
+  await syncReasoning();
+  await refreshContextUsage();
 
   if (greeting) {
     toast("已开始新对话");
@@ -84,6 +91,7 @@ export async function resetSession() {
       method: "POST",
     });
     clearMessages({ welcome: true });
+    await refreshContextUsage();
     toast("上下文已清空");
     focusInput();
   } catch (error) {

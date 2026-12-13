@@ -5,13 +5,14 @@
 """
 
 from .bootstrap import build_agent
-from .core.agent import Agent
+from .core.agent import Agent, CompactResult
 from .core.config import (
     AgentConfig,
     ModelConfig,
     ProviderConfig,
     Settings,
     load_settings,
+    normalize_reasoning_effort,
 )
 from .core.errors import ConfigError, MiniAgentError
 from .core.events import (
@@ -26,6 +27,7 @@ from .core.history import HistoryStore, InMemoryHistoryStore
 from .core.messages import (
     AssistantMessage,
     Context,
+    SummaryMessage,
     SystemMessage,
     ToolRequest,
     ToolResponse,
@@ -35,9 +37,12 @@ from .core.model import (
     ChatModel,
     MessageDone,
     ReasoningChunk,
+    ReasoningEffortModel,
     StreamingChatModel,
     TextChunk,
+    ToolControlModel,
 )
+from .core.tokens import ContextUsage
 from .providers import OpenAICompatibleModel
 from .storage import SqliteHistoryStore
 from .tools import EchoTool, Tool, ToolRegistry, default_registry
@@ -47,8 +52,10 @@ __all__ = [
     "AgentConfig",
     "AssistantMessage",
     "ChatModel",
+    "CompactResult",
     "ConfigError",
     "Context",
+    "ContextUsage",
     "EchoTool",
     "HistoryStore",
     "InMemoryHistoryStore",
@@ -59,17 +66,20 @@ __all__ = [
     "ProviderConfig",
     "ReasoningChunk",
     "ReasoningDelta",
+    "ReasoningEffortModel",
     "RunEvent",
     "RunFinished",
     "Settings",
     "SqliteHistoryStore",
     "StreamingChatModel",
+    "SummaryMessage",
     "SystemMessage",
     "TextChunk",
     "TextDelta",
     "Tool",
     "ToolCallFinished",
     "ToolCallStarted",
+    "ToolControlModel",
     "ToolRegistry",
     "ToolRequest",
     "ToolResponse",
@@ -77,4 +87,5 @@ __all__ = [
     "build_agent",
     "default_registry",
     "load_settings",
+    "normalize_reasoning_effort",
 ]

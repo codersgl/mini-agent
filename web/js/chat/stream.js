@@ -4,8 +4,10 @@ import { readError } from "../core/api.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { autoResize } from "../ui/composer.js";
+import { renderContextUsage } from "../ui/context.js";
 import { cancelQueue, clearQueue, queueMessage } from "../ui/queue.js";
 import { followScroll, isNearBottom, scrollToBottom } from "../ui/scroll.js";
+import { closeSlashMenu } from "../ui/slash.js";
 import {
   announce,
   markConnectionError,
@@ -25,6 +27,7 @@ import {
   flushAnswerRender,
   stopThinking,
 } from "./messages.js";
+import { handleSlashCommand } from "./commands.js";
 import { createNewSession } from "./session.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
 
@@ -42,6 +45,22 @@ const STOP_GUARD_MS = 400;
 export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
   const message = String(rawMessage ?? "").trim();
   if (!message) {
+    return;
+  }
+
+  // 斜杠命令不进入对话历史，由命令模块直接处理。
+  if (message.startsWith("/")) {
+    closeSlashMenu();
+    // 生成中保留输入，避免命令被清掉却只得到一条错误提示。
+    if (state.streaming) {
+      await handleSlashCommand(message);
+      return;
+    }
+    if (!keepDraft) {
+      els.input.value = "";
+      autoResize();
+    }
+    await handleSlashCommand(message);
     return;
   }
 
@@ -327,6 +346,9 @@ function handleEvent(event, ctx) {
 
     case "done": {
       const finalMessage = event.message || {};
+      if (event.usage) {
+        renderContextUsage(event.usage);
+      }
       ctx.completed = true;
       stopThinking(ctx);
       finalizeReasoning(ctx);

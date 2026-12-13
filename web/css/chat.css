@@ -49,6 +49,39 @@
   align-items: center;
 }
 
+.reasoning-control {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px 5px 10px;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.reasoning-label {
+  color: var(--muted);
+  font-size: 12px;
+  user-select: none;
+}
+
+.reasoning-select {
+  max-width: 92px;
+  padding: 0;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  outline: 0;
+}
+
+.reasoning-select:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .ghost-button {
   display: inline-flex;
   gap: 7px;

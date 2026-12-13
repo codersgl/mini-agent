@@ -24,9 +24,13 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | 方法与路径 | 说明 |
 | --- | --- |
 | `POST /sessions` | 创建会话，返回 `session_id`（首次发消息时才构造 Agent） |
-| `POST /sessions/{id}/messages` | 发送消息，返回回复与完整上下文 |
+| `POST /sessions/{id}/messages` | 发送消息，返回回复、完整上下文与 `usage` |
 | `POST /sessions/{id}/messages/stream` | SSE 流式输出 |
-| `GET /sessions/{id}/messages` | 读取会话上下文（含 system 消息） |
+| `GET /sessions/{id}/messages` | 读取会话上下文（含 system / summary 消息） |
+| `GET /sessions/{id}/context` | 估算的上下文用量 `{tokens, limit, percent}` |
+| `GET /sessions/{id}/settings` | 读取 `reasoning_effort` 与 `context_window` |
+| `PATCH /sessions/{id}/settings` | 更新 `reasoning_effort`（`null` 表示模型默认） |
+| `POST /sessions/{id}/compact` | 压缩上下文，返回前后用量与最新消息 |
 | `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
 
 ## SSE 事件
@@ -39,11 +43,12 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `reasoning` | `text` | 增量思考过程（provider 支持时） |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
-| `done` | `message` | 本轮结束 |
+| `done` | `message`、`usage` | 本轮结束，`usage` 为上下文用量 |
 | `error` | `detail` | 开始推送后出错 |
 
 `reasoning` 事件仅在 provider 返回 `reasoning_content`（如 DeepSeek）时出现；
-它只用于前端展示，不写入 `AssistantMessage.content` 或历史存储。
+它只用于前端展示，不写入 `AssistantMessage.content`。但带工具调用时，适配器会
+把 `reasoning_content` 保存在消息上并回传给模型（DeepSeek 的要求）。
 
 ## 会话模型
 
@@ -52,6 +57,10 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
   因此保持 **单 worker**（`uvicorn` 默认值）。
 - 每个成功回合后 `manager.save()` 覆盖写入 `SqliteHistoryStore`（默认
   `sessions.db`）。
+- `compact` 用同一模型生成较早轮次的摘要，把摘要存为 `summary` 消息并保留
+  最近若干轮；前端 `/compact` 与“压缩”按钮共用该端点。
+- `settings` 的思考强度是运行时状态，Web 前端用 `localStorage` 记住选择，
+  会话切换后重新下发；API 调用方也可直接 `PATCH`。
 - `reset` 清空上下文但保留当前 system prompt。
 - 端点是同步函数，由 Starlette 放入线程池执行，不会阻塞事件循环。
 - 请求体只接受消息文本；API key 只从服务端环境变量或配置读取。

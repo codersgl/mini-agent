@@ -4,7 +4,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `cli.py` | `mini-agent` 命令：单轮提问或 REPL，`/reset` 清空上下文 |
+| `cli.py` | `mini-agent` 命令：单轮提问或 REPL，支持 `/compact`、`/context`、`/thinking`、`/reset`、`/help` |
 | `web/` | FastAPI + SSE 后端与内置前端，见 [web/README](web/README.md) |
 
 约定：

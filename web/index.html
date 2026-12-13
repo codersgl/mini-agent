@@ -111,6 +111,10 @@
             <h1 id="chatTitle">新对话</h1>
           </div>
           <div class="header-actions">
+            <label class="reasoning-control" title="思考强度">
+              <span class="reasoning-label">思考</span>
+              <select id="reasoning" class="reasoning-select" aria-label="思考强度"></select>
+            </label>
             <button id="resetChat" class="ghost-button" type="button" aria-label="重置上下文" disabled>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
                 <path d="M4 10a8 8 0 1 1 2.3 6.2" />
@@ -129,6 +133,27 @@
               <path d="M12 5v14M6 13l6 6 6-6" />
             </svg>
           </button>
+          <div class="context-meter" id="contextMeter" role="group" aria-label="上下文用量">
+            <div
+              class="context-track"
+              id="contextTrack"
+              role="progressbar"
+              aria-label="上下文用量"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <span class="context-fill" id="contextFill"></span>
+            </div>
+            <span class="context-usage" id="contextLabel">上下文 0</span>
+            <button id="compactChat" class="context-compact" type="button" title="压缩上下文" aria-label="压缩上下文">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h10M4 17h7" />
+                <path d="M16 14l3 3-3 3" />
+              </svg>
+              <span>压缩</span>
+            </button>
+          </div>
           <div class="queue" id="queue" hidden>
             <span class="queue-label">本轮结束后发送</span>
             <span class="queue-text" id="queueText"></span>
@@ -138,11 +163,12 @@
               </svg>
             </button>
           </div>
+          <div class="slash-menu" id="slashMenu" role="listbox" aria-label="可用命令" hidden></div>
           <form class="composer" id="composer" autocomplete="off">
             <textarea
               id="input"
               rows="1"
-              placeholder="输入消息，让 Agent 动手做事…"
+              placeholder="输入消息，或输入 / 使用命令…"
               aria-label="消息内容"
               spellcheck="false"
               maxlength="20000"

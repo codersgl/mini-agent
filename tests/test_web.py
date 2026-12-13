@@ -63,7 +63,7 @@ def _factory(model):
         return Agent(
             model=model,
             tools=ToolRegistry(),
-            config=AgentConfig(system_prompt="test"),
+            config=AgentConfig(system_prompt="test", context_window=1000),
             history=kwargs.get("history"),
         )
 
@@ -185,6 +185,8 @@ def test_stream_endpoint_pushes_incremental_text(make_client) -> None:
     events = _parse_sse(response.text)
     assert [e["type"] for e in events] == ["text", "text", "done"]
     assert "".join(e["text"] for e in events if e["type"] == "text") == "echo:hi"
+    assert events[-1]["usage"]["tokens"] > 0
+    assert events[-1]["usage"]["limit"] > 0
 
     history = client.get(f"/sessions/{session_id}/messages").json()
     assert "echo:hi" in [m["content"] for m in history]
@@ -222,3 +224,82 @@ def test_serves_static_frontend(tmp_path: Path) -> None:
 
     # 静态挂载不能遮住 API 路由。
     assert client.post("/sessions").status_code == 201
+
+
+def test_context_endpoint_reports_usage(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    response = client.get(f"/sessions/{session_id}/context")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tokens"] > 0
+    assert body["limit"] > 0
+    assert body["percent"] > 0
+
+
+def test_settings_endpoint_updates_reasoning(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    initial = client.get(f"/sessions/{session_id}/settings").json()
+    assert initial["reasoning_effort"] is None
+
+    updated = client.patch(
+        f"/sessions/{session_id}/settings", json={"reasoning_effort": "high"}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["reasoning_effort"] == "high"
+
+    reset = client.patch(
+        f"/sessions/{session_id}/settings", json={"reasoning_effort": None}
+    )
+    assert reset.json()["reasoning_effort"] is None
+
+
+def test_settings_endpoint_rejects_invalid_effort(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.patch(
+        f"/sessions/{session_id}/settings", json={"reasoning_effort": "extreme"}
+    )
+
+    assert response.status_code == 400
+
+
+def test_compact_endpoint_summarizes_older_turns(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+    for index in range(5):
+        client.post(
+            f"/sessions/{session_id}/messages", json={"message": f"turn {index}"}
+        )
+
+    response = client.post(f"/sessions/{session_id}/compact")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["compacted"] is True
+    assert body["summarized_turns"] == 1
+    assert body["kept_turns"] == 4
+    assert body["after"]["tokens"] > 0
+    assert any(message["type"] == "summary" for message in body["messages"])
+
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    assert any(message["type"] == "summary" for message in history)
+
+
+def test_compact_endpoint_is_noop_with_few_turns(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    response = client.post(f"/sessions/{session_id}/compact")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["compacted"] is False
+    assert not any(message["type"] == "summary" for message in body["messages"])

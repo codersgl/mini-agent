@@ -15,3 +15,9 @@ provider = "deepseek"
 model = "deepseek-flash"
 # 启动目录下的 AGENTS.md 会追加到该基础提示词之后
 system_prompt = "You are a helpful assistant."
+# 思考强度：none|minimal|low|medium|high；留空使用模型默认
+# reasoning_effort = "medium"
+# 上下文窗口大小（tokens），用于用量显示与压缩提示
+context_window = 131072
+# /compact 压缩时保留的最近对话轮数
+compact_keep_recent = 4

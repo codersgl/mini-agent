@@ -13,6 +13,9 @@ ENV_KEYS = [
     "MINI_AGENT_TIMEOUT",
     "MINI_AGENT_MAX_RETRIES",
     "MINI_AGENT_SYSTEM_PROMPT",
+    "MINI_AGENT_REASONING_EFFORT",
+    "MINI_AGENT_CONTEXT_WINDOW",
+    "MINI_AGENT_COMPACT_KEEP_RECENT",
 ]
 
 CONFIG = textwrap.dedent(
@@ -27,6 +30,9 @@ CONFIG = textwrap.dedent(
     provider = "test"
     model = "test-model"
     system_prompt = "hi"
+    reasoning_effort = "low"
+    context_window = 32000
+    compact_keep_recent = 3
     """
 )
 
@@ -144,3 +150,61 @@ def test_env_prompt_overrides_base_but_agents_md_still_applies(
     )
 
     assert settings.agent.system_prompt == "env\n\nrules"
+
+
+def test_loads_reasoning_and_context_settings(tmp_path: Path) -> None:
+    settings = load_settings(_write_config(tmp_path, CONFIG))
+
+    assert settings.agent.reasoning_effort == "low"
+    assert settings.agent.context_window == 32000
+    assert settings.agent.compact_keep_recent == 3
+
+
+def test_reasoning_effort_is_normalized(tmp_path: Path) -> None:
+    config = _write_config(
+        tmp_path,
+        CONFIG.replace('reasoning_effort = "low"', 'reasoning_effort = "HIGH"'),
+    )
+
+    assert load_settings(config).agent.reasoning_effort == "high"
+
+
+def test_reasoning_effort_can_use_off_alias(tmp_path: Path) -> None:
+    config = _write_config(
+        tmp_path, CONFIG.replace('reasoning_effort = "low"', 'reasoning_effort = "off"')
+    )
+
+    assert load_settings(config).agent.reasoning_effort == "none"
+
+
+def test_invalid_reasoning_effort_raises(tmp_path: Path) -> None:
+    config = _write_config(
+        tmp_path,
+        CONFIG.replace('reasoning_effort = "low"', 'reasoning_effort = "extreme"'),
+    )
+
+    with pytest.raises(ConfigError):
+        load_settings(config)
+
+
+def test_invalid_context_window_raises(tmp_path: Path) -> None:
+    config = _write_config(
+        tmp_path, CONFIG.replace("context_window = 32000", "context_window = 0")
+    )
+
+    with pytest.raises(ConfigError):
+        load_settings(config)
+
+
+def test_env_overrides_reasoning_and_context(
+    config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MINI_AGENT_REASONING_EFFORT", "high")
+    monkeypatch.setenv("MINI_AGENT_CONTEXT_WINDOW", "4000")
+    monkeypatch.setenv("MINI_AGENT_COMPACT_KEEP_RECENT", "2")
+
+    settings = _load_in_dir(config_dir, {"config.toml": CONFIG})
+
+    assert settings.agent.reasoning_effort == "high"
+    assert settings.agent.context_window == 4000
+    assert settings.agent.compact_keep_recent == 2

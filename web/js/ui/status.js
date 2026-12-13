@@ -25,6 +25,8 @@ export function setStreaming(value) {
   els.stop.hidden = !value;
   els.resetChat.disabled = value || !state.sessionId;
   els.newChat.disabled = value;
+  els.reasoning.disabled = value;
+  els.compactChat.disabled = value;
   els.input.placeholder = value ? STREAMING_PLACEHOLDER : IDLE_PLACEHOLDER;
   document.body.classList.toggle("is-streaming", value);
   // 流式增量会高频改动 text 节点；期间关闭 live 播报，结束时再一次性播报。

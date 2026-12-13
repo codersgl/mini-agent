@@ -19,6 +19,15 @@ class FakeModel:
         return self.responses.pop(0)
 
 
+class EffortModel(FakeModel):
+    def __init__(self, *responses: AssistantMessage) -> None:
+        super().__init__(*responses)
+        self.effort: str | None = "unset"
+
+    def set_reasoning_effort(self, effort: str | None) -> None:
+        self.effort = effort
+
+
 def _agent(model: FakeModel) -> Agent:
     return Agent(
         model=model,
@@ -97,3 +106,37 @@ def test_loops_until_model_stops_calling_tools() -> None:
     assert response.content == "done"
     tool_messages = [m for m in agent.history if m.type == "tool"]
     assert len(tool_messages) == 12
+
+
+def test_reasoning_effort_is_applied_to_model() -> None:
+    model = EffortModel(AssistantMessage(content="ok"))
+    agent = Agent(
+        model=model,
+        tools=default_registry(),
+        config=AgentConfig(system_prompt="test", reasoning_effort="low"),
+    )
+
+    assert agent.reasoning_effort == "low"
+    assert model.effort == "low"
+
+    assert agent.set_reasoning_effort("off") == "none"
+    assert model.effort == "none"
+
+    assert agent.set_reasoning_effort(None) is None
+    assert model.effort is None
+
+
+def test_context_usage_reflects_history_and_limit() -> None:
+    model = FakeModel(AssistantMessage(content="done"))
+    agent = Agent(
+        model=model,
+        tools=default_registry(),
+        config=AgentConfig(system_prompt="test", context_window=1000),
+    )
+
+    agent.run("hello")
+
+    usage = agent.context_usage()
+    assert usage.limit == 1000
+    assert usage.tokens > 0
+    assert usage.percent > 0

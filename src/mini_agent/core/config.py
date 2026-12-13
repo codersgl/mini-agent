@@ -13,6 +13,46 @@ LOCAL_CONFIG_FILENAME = "config.local.toml"
 AGENTS_FILENAME = "AGENTS.md"
 DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
+DEFAULT_CONTEXT_WINDOW = 131_072
+DEFAULT_COMPACT_KEEP_RECENT = 4
+
+# 与 OpenAI 兼容接口的 ``reasoning_effort`` 取值保持一致。
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+_REASONING_ALIASES = {
+    "off": "none",
+    "disabled": "none",
+    "auto": None,
+    "default": None,
+}
+
+
+def normalize_reasoning_effort(value: str | None) -> str | None:
+    """把配置/接口传入的思考强度归一化为 ``reasoning_effort`` 取值。
+
+    空值、``auto`` 与 ``default`` 表示使用模型默认行为，返回 ``None``；
+    其余非法值抛出 :class:`ConfigError`，由接口层映射为 400。
+    """
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text in _REASONING_ALIASES:
+        return _REASONING_ALIASES[text]
+    if text not in REASONING_EFFORTS:
+        allowed = ", ".join(REASONING_EFFORTS)
+        raise ConfigError(f"非法思考强度 {value!r}，可选值: {allowed}")
+    return text
+
+
+def _positive_int(value: Any, name: str) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{name} 必须是正整数，收到 {value!r}") from exc
+    if number < 1:
+        raise ConfigError(f"{name} 必须是正整数，收到 {value!r}")
+    return number
 
 
 @dataclass
@@ -33,6 +73,12 @@ class ModelConfig:
 @dataclass
 class AgentConfig:
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    # 思考强度；None 表示交给模型默认行为。
+    reasoning_effort: str | None = None
+    # 上下文窗口大小（tokens），用于用量显示与压缩提示；不是严格分词结果。
+    context_window: int = DEFAULT_CONTEXT_WINDOW
+    # 压缩上下文时保留的最近对话轮数。
+    compact_keep_recent: int = DEFAULT_COMPACT_KEEP_RECENT
 
 
 @dataclass
@@ -134,11 +180,31 @@ def load_settings(path: str | Path | None = None) -> Settings:
     if agents_prompt := load_agents_prompt():
         system_prompt = f"{system_prompt}\n\n{agents_prompt}"
 
+    reasoning_effort = normalize_reasoning_effort(
+        os.getenv("MINI_AGENT_REASONING_EFFORT")
+        or agent_raw.get("reasoning_effort")
+    )
+    context_window = _positive_int(
+        os.getenv("MINI_AGENT_CONTEXT_WINDOW")
+        or agent_raw.get("context_window", DEFAULT_CONTEXT_WINDOW),
+        "context_window",
+    )
+    compact_keep_recent = _positive_int(
+        os.getenv("MINI_AGENT_COMPACT_KEEP_RECENT")
+        or agent_raw.get("compact_keep_recent", DEFAULT_COMPACT_KEEP_RECENT),
+        "compact_keep_recent",
+    )
+
     return Settings(
         model=ModelConfig(
             model_name=os.getenv("MINI_AGENT_MODEL")
             or agent_raw.get("model", "deepseek-chat"),
             provider=provider,
         ),
-        agent=AgentConfig(system_prompt=system_prompt),
+        agent=AgentConfig(
+            system_prompt=system_prompt,
+            reasoning_effort=reasoning_effort,
+            context_window=context_window,
+            compact_keep_recent=compact_keep_recent,
+        ),
     )

@@ -236,10 +236,27 @@ export function appendStoppedNote(ctx) {
   answer.append(note);
 }
 
-export function appendAssistantStatic(content) {
+export function appendAssistantStatic(content, reasoning = "") {
   const article = createAssistantMessage();
   article.classList.remove("is-streaming");
   article.querySelector(".answer").innerHTML = renderMarkdown(content);
+
+  if (reasoning) {
+    const panel = article.querySelector(".reasoning");
+    panel.hidden = false;
+    panel.classList.add("is-done");
+    panel.querySelector(".reasoning-state").textContent = "已思考";
+    panel.querySelector(".reasoning-body").innerHTML = renderMarkdown(reasoning);
+    panel.open = false;
+  }
+}
+
+/* 压缩后的历史分隔标记，避免恢复会话时看起来像凭空少了内容。 */
+export function appendContextMarker(text = "此前对话已压缩为摘要") {
+  const marker = document.createElement("div");
+  marker.className = "context-marker";
+  marker.textContent = text;
+  els.messages.append(marker);
 }
 
 export function appendAssistantNotice(text) {

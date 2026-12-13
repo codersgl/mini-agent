@@ -85,6 +85,24 @@ def test_text_deltas_then_done() -> None:
     assert events[-1].message.content == "hello"
 
 
+def test_done_event_includes_context_usage() -> None:
+    model = ScriptedStreamModel(
+        [
+            TextChunk(text="hi"),
+            MessageDone(message=AssistantMessage(content="hi")),
+        ]
+    )
+
+    events = list(_agent(model).run_stream("hello"))
+    done = events[-1]
+
+    assert isinstance(done, RunFinished)
+    assert done.usage is not None
+    assert done.usage.limit == AgentConfig().context_window
+    assert done.usage.tokens > 0
+    assert done.to_dict()["usage"]["limit"] == done.usage.limit
+
+
 def test_tool_call_events_round_trip() -> None:
     request = ToolRequest(id="call_1", tool_name="echo", params={"text": "hi"})
     model = ScriptedStreamModel(

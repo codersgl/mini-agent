@@ -13,8 +13,8 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from ...core.config import load_settings
-from ...core.errors import MiniAgentError
+from ...core.config import load_settings, normalize_reasoning_effort
+from ...core.errors import ConfigError, MiniAgentError
 from ...storage import SqliteHistoryStore
 from .sessions import SessionManager
 
@@ -27,8 +27,33 @@ class SessionInfo(BaseModel):
     session_id: str
 
 
+class ContextInfo(BaseModel):
+    tokens: int
+    limit: int
+    percent: float
+
+
+class SettingsInfo(BaseModel):
+    reasoning_effort: str | None
+    context_window: int
+
+
+class SettingsUpdate(BaseModel):
+    reasoning_effort: str | None = None
+
+
 class ChatResponse(BaseModel):
     content: str
+    messages: list[dict[str, Any]]
+    usage: ContextInfo
+
+
+class CompactResponse(BaseModel):
+    compacted: bool
+    summarized_turns: int
+    kept_turns: int
+    before: ContextInfo
+    after: ContextInfo
     messages: list[dict[str, Any]]
 
 
@@ -49,7 +74,7 @@ def create_app(
 
     @app.post("/sessions", response_model=SessionInfo, status_code=201)
     def create_session() -> SessionInfo:
-        # 会话按需创建：首次发消息时才恢复历史并构造 Agent。
+        # 会话按需创建：首次访问（发消息、改设置或查用量）时才恢复历史并构造 Agent。
         return SessionInfo(session_id=uuid.uuid4().hex)
 
     @app.post("/sessions/{session_id}/messages", response_model=ChatResponse)
@@ -62,12 +87,73 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             manager.save(session_id, session.agent)
             messages = [message.to_dict() for message in session.agent.history]
-        return ChatResponse(content=reply.content, messages=messages)
+            usage = session.agent.context_usage()
+        return ChatResponse(
+            content=reply.content,
+            messages=messages,
+            usage=ContextInfo(**usage.to_dict()),
+        )
 
     @app.get("/sessions/{session_id}/messages")
     def get_history(session_id: str) -> list[dict[str, Any]]:
         session = manager.get(session_id)
         return [message.to_dict() for message in session.agent.history]
+
+    @app.get("/sessions/{session_id}/context", response_model=ContextInfo)
+    def get_context(session_id: str) -> ContextInfo:
+        session = manager.get(session_id)
+        with session.lock:
+            usage = session.agent.context_usage()
+        return ContextInfo(**usage.to_dict())
+
+    @app.get("/sessions/{session_id}/settings", response_model=SettingsInfo)
+    def get_session_settings(session_id: str) -> SettingsInfo:
+        session = manager.get(session_id)
+        with session.lock:
+            return SettingsInfo(
+                reasoning_effort=session.agent.reasoning_effort,
+                context_window=session.agent.context_window,
+            )
+
+    @app.patch("/sessions/{session_id}/settings", response_model=SettingsInfo)
+    def update_session_settings(
+        session_id: str, body: SettingsUpdate
+    ) -> SettingsInfo:
+        session = manager.get(session_id)
+        effort = None
+        provided = "reasoning_effort" in body.model_fields_set
+        if provided:
+            try:
+                effort = normalize_reasoning_effort(body.reasoning_effort)
+            except ConfigError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        with session.lock:
+            if provided:
+                session.agent.set_reasoning_effort(effort)
+            return SettingsInfo(
+                reasoning_effort=session.agent.reasoning_effort,
+                context_window=session.agent.context_window,
+            )
+
+    @app.post("/sessions/{session_id}/compact", response_model=CompactResponse)
+    def compact_session(session_id: str) -> CompactResponse:
+        session = manager.get(session_id)
+        with session.lock:
+            try:
+                result = session.agent.compact()
+            except MiniAgentError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            manager.save(session_id, session.agent)
+            messages = [message.to_dict() for message in session.agent.history]
+        return CompactResponse(
+            compacted=result.compacted,
+            summarized_turns=result.summarized_turns,
+            kept_turns=result.kept_turns,
+            before=ContextInfo(**result.before.to_dict()),
+            after=ContextInfo(**result.after.to_dict()),
+            messages=messages,
+        )
 
     @app.post("/sessions/{session_id}/messages/stream")
     def stream_message(session_id: str, body: ChatRequest) -> StreamingResponse:

@@ -25,6 +25,24 @@ export function formatBytes(size) {
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/* tokens 用量：小数值保留一位小数，达到千/百万后缩写。 */
+export function formatTokens(value) {
+  const tokens = Number(value);
+  if (!Number.isFinite(tokens) || tokens <= 0) {
+    return "0";
+  }
+  if (tokens < 1000) {
+    return String(Math.round(tokens));
+  }
+  if (tokens < 10000) {
+    return `${(tokens / 1000).toFixed(1)}k`;
+  }
+  if (tokens < 1000000) {
+    return `${Math.round(tokens / 1000)}k`;
+  }
+  return `${(tokens / 1000000).toFixed(1)}m`;
+}
+
 export function formatJson(value) {
   try {
     return JSON.stringify(value, null, 2);

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .messages import AssistantMessage
+from .tokens import ContextUsage
 
 
 @dataclass(kw_only=True)
@@ -72,10 +73,14 @@ class ToolCallFinished(RunEvent):
 
 @dataclass(kw_only=True)
 class RunFinished(RunEvent):
-    """一轮对话结束，携带最终 assistant 消息。"""
+    """一轮对话结束，携带最终 assistant 消息与当前上下文用量。"""
 
     type: str = field(init=False, default="done")
     message: AssistantMessage
+    usage: ContextUsage | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"type": self.type, "message": self.message.to_dict()}
+        data: dict[str, Any] = {"type": self.type, "message": self.message.to_dict()}
+        if self.usage is not None:
+            data["usage"] = self.usage.to_dict()
+        return data

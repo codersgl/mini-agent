@@ -31,12 +31,14 @@ web/
     ├── main.js         # 入口：初始化并启动会话恢复
     ├── core/           # 与业务无关的基础设施
     │   ├── api.js      # fetch 封装与错误提取
-    │   ├── config.js   # 存储键、欢迎页示例、头像 SVG
+    │   ├── config.js   # 存储键、思考强度选项、欢迎页示例、头像 SVG
     │   ├── dom.js      # 页面节点集中查询
+    │   ├── slash.js    # 斜杠命令定义与纯解析函数
     │   ├── state.js    # sessionId / streaming / queued / AbortController
     │   ├── storage.js  # localStorage 安全读写
-    │   └── utils.js    # 时间、字节、JSON、HTML 转义、文本截断
+    │   └── utils.js    # 时间、字节、token、JSON、HTML 转义、文本截断
     ├── chat/           # 对话业务
+    │   ├── commands.js # 斜杠命令执行（压缩、用量、重置、帮助）
     │   ├── history.js  # 历史消息恢复与工具结果配对
     │   ├── markdown.js # 轻量 Markdown 渲染器
     │   ├── messages.js # 消息 DOM 与流式增量更新
@@ -46,10 +48,13 @@ web/
     └── ui/             # 通用界面交互
         ├── clipboard.js
         ├── composer.js
+        ├── context.js  # 上下文用量进度条
         ├── events.js
         ├── queue.js    # 生成期间排队发送下一条消息
+        ├── reasoning.js# 思考强度选择与下发
         ├── scroll.js
         ├── sidebar.js
+        ├── slash.js    # 斜杠命令菜单与键盘选择
         ├── status.js
         ├── theme.js
         ├── title.js    # 对话标题（取首条用户消息）
@@ -87,6 +92,13 @@ web/
   结果（`core/agent.py` 的 `INTERRUPTED_TOOL_RESULT`）的工具同样按「已中断」
   渲染。
 - 顶栏标题与页面标题取首条用户消息；没有消息时显示「新对话」。
+- 顶栏可切换思考强度（默认 / 关闭 / 低 / 中 / 高 / 最高），选择存入
+  `localStorage`，会话切换后通过 `PATCH /sessions/{id}/settings` 重新下发。
+- 输入框上方显示上下文用量进度条与 token 估算；`done` 事件会带回最新用量，
+  超过 70% / 90% 时变色提醒，右侧「压缩」按钮调用上下文压缩。
+- 输入 `/` 弹出斜杠命令菜单，可用方向键与回车选择；`/compact` 压缩上下文，
+  `/context` 查看用量，`/reset` 清空，`/help` 查看帮助。压缩后的历史在恢复时
+  显示为「此前对话已压缩为摘要」分隔线。
 - 支持新对话（`Ctrl/⌘ K`）、重置上下文（需点击两次确认）、复制会话 ID、
   亮/暗主题切换。
 - 历史中的工具调用按 `tool_call_id` 与结果配对后重新渲染。

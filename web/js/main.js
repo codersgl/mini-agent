@@ -3,10 +3,12 @@
 import { bindEvents } from "./ui/events.js";
 import { setSessionLabel, bootstrapSession } from "./chat/session.js";
 import { autoResize } from "./ui/composer.js";
+import { initReasoning } from "./ui/reasoning.js";
 import { setStatus } from "./ui/status.js";
 import { applyTheme } from "./ui/theme.js";
 
 async function init() {
+  initReasoning();
   bindEvents();
   applyTheme(document.documentElement.dataset.theme || "light", false);
   setSessionLabel(null);

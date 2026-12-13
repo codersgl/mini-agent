@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-ContextType = Literal["system", "user", "assistant", "tool"]
+ContextType = Literal["system", "user", "assistant", "tool", "summary"]
 
 
 @dataclass(kw_only=True)
@@ -18,11 +18,14 @@ class Context:
     def to_dict(self) -> dict[str, Any]:
         """转换为可直接 JSON 序列化的字典，供持久化使用。"""
         data: dict[str, Any] = {"type": self.type, "content": self.content}
-        if isinstance(self, AssistantMessage) and self.tool_calls:
-            data["tool_calls"] = [
-                {"id": tc.id, "tool_name": tc.tool_name, "params": tc.params}
-                for tc in self.tool_calls
-            ]
+        if isinstance(self, AssistantMessage):
+            if self.tool_calls:
+                data["tool_calls"] = [
+                    {"id": tc.id, "tool_name": tc.tool_name, "params": tc.params}
+                    for tc in self.tool_calls
+                ]
+            if self.reasoning_content:
+                data["reasoning_content"] = self.reasoning_content
         if isinstance(self, ToolResponse):
             data["tool_call_id"] = self.tool_call_id
         return data
@@ -45,7 +48,11 @@ class Context:
                 )
                 for call in data.get("tool_calls") or []
             ]
-            return AssistantMessage(content=content, tool_calls=tool_calls)
+            return AssistantMessage(
+                content=content,
+                tool_calls=tool_calls,
+                reasoning_content=str(data.get("reasoning_content", "")),
+            )
         if message_cls is ToolResponse:
             return ToolResponse(
                 content=content, tool_call_id=str(data.get("tool_call_id", ""))
@@ -76,6 +83,8 @@ class ToolRequest:
 class AssistantMessage(Context):
     type: ContextType = field(init=False, default="assistant")
     tool_calls: list[ToolRequest] = field(default_factory=list)
+    # DeepSeek 等 provider 在带工具调用时要求把该字段回传；空字符串表示没有。
+    reasoning_content: str = field(default="")
 
 
 @dataclass(kw_only=True)
@@ -86,9 +95,17 @@ class ToolResponse(Context):
     tool_call_id: str
 
 
+@dataclass(kw_only=True)
+class SummaryMessage(Context):
+    """压缩后的历史摘要，只用于继续对话，不在聊天界面里当作用户消息展示。"""
+
+    type: ContextType = field(init=False, default="summary")
+
+
 _MESSAGE_TYPES: dict[ContextType, type[Context]] = {
     "system": SystemMessage,
     "user": UserMessage,
     "assistant": AssistantMessage,
     "tool": ToolResponse,
+    "summary": SummaryMessage,
 }

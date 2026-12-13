@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator, Iterator, Sequence
+from dataclasses import dataclass
 
 from ..tools import ToolRegistry
-from .config import AgentConfig
+from .config import AgentConfig, normalize_reasoning_effort
+from .errors import MiniAgentError
 from .events import (
     ReasoningDelta,
     RunEvent,
@@ -17,6 +20,7 @@ from .events import (
 from .messages import (
     AssistantMessage,
     Context,
+    SummaryMessage,
     SystemMessage,
     ToolRequest,
     ToolResponse,
@@ -26,11 +30,39 @@ from .model import (
     ChatModel,
     MessageDone,
     ReasoningChunk,
+    ReasoningEffortModel,
     StreamingChatModel,
     TextChunk,
+    ToolControlModel,
 )
+from .tokens import ContextUsage, estimate_context_tokens
 
 INTERRUPTED_TOOL_RESULT = "工具调用被中断，未产生结果。"
+
+COMPACT_SYSTEM_PROMPT = (
+    "你是一个对话压缩器。你会收到一段对话记录，请把其中仍然有用的信息"
+    "压缩成可供后续对话继续使用的摘要。"
+)
+COMPACT_INSTRUCTION = (
+    "请将下面的历史对话压缩成简洁的摘要。要求：\n"
+    "1. 保留用户的目标与偏好、已达成的结论、关键文件路径、执行过的命令及重要输出。\n"
+    "2. 列出仍未完成的待办事项。\n"
+    "3. 不要编造信息，不要寒暄，不要重复无关细节。\n"
+    "4. 不要调用任何工具，直接输出摘要正文。"
+)
+SUMMARY_PREFIX = "以下是此前对话的压缩摘要，供继续对话参考："
+
+
+@dataclass(kw_only=True)
+class CompactResult:
+    """一次上下文压缩的结果；``compacted`` 为 False 表示无需压缩。"""
+
+    compacted: bool
+    summarized_turns: int
+    kept_turns: int
+    before: ContextUsage
+    after: ContextUsage
+    summary: str = ""
 
 
 class Agent:
@@ -43,18 +75,84 @@ class Agent:
     ) -> None:
         self.model = model
         self.tools = tools
+        self._config = config
         self._system_prompt = SystemMessage(content=config.system_prompt)
         # 恢复历史时以当前配置的 system prompt 为准，丢弃旧的 system 消息。
         restored = [message for message in (history or []) if message.type != "system"]
         self._history: list[Context] = [self._system_prompt, *restored]
+        self._reasoning_effort = normalize_reasoning_effort(config.reasoning_effort)
+        self._apply_reasoning_effort()
 
     @property
     def history(self) -> list[Context]:
         """返回上下文快照，供接口层序列化或展示。"""
         return list(self._history)
 
+    @property
+    def context_window(self) -> int:
+        """当前配置的上下文窗口大小（tokens）。"""
+        return self._config.context_window
+
+    @property
+    def reasoning_effort(self) -> str | None:
+        """当前思考强度；``None`` 表示使用模型默认行为。"""
+        return self._reasoning_effort
+
+    def set_reasoning_effort(self, effort: str | None) -> str | None:
+        """设置思考强度并尽可能下传给模型，返回归一化后的值。"""
+        normalized = normalize_reasoning_effort(effort)
+        self._reasoning_effort = normalized
+        self._apply_reasoning_effort()
+        return normalized
+
+    def context_usage(self) -> ContextUsage:
+        """估算当前上下文占用的 tokens。"""
+        return ContextUsage(
+            tokens=estimate_context_tokens(self._history),
+            limit=self._config.context_window,
+        )
+
     def reset(self) -> None:
         self._history = [self._system_prompt]
+
+    def compact(self, keep_recent: int | None = None) -> CompactResult:
+        """用模型把较早的对话压缩成摘要，保留最近若干轮原文。
+
+        轮次以用户消息为边界，避免把一次工具调用和它的结果拆开。
+        摘要以 ``SummaryMessage`` 保存：既参与后续模型请求，也不会在界面上
+        伪装成用户发言。
+        """
+        before = self.context_usage()
+        turns = _split_turns(self._history[1:])
+        keep = max(1, keep_recent or self._config.compact_keep_recent)
+        if len(turns) <= keep:
+            return CompactResult(
+                compacted=False,
+                summarized_turns=0,
+                kept_turns=len(turns),
+                before=before,
+                after=before,
+            )
+
+        older_turns = turns[:-keep]
+        older = [message for turn in older_turns for message in turn]
+        recent = [message for turn in turns[-keep:] for message in turn]
+        summary = self._summarize(older)
+
+        self._history = [
+            self._system_prompt,
+            SummaryMessage(content=f"{SUMMARY_PREFIX}\n\n{summary}"),
+            *recent,
+        ]
+        after = self.context_usage()
+        return CompactResult(
+            compacted=True,
+            summarized_turns=len(older_turns),
+            kept_turns=keep,
+            before=before,
+            after=after,
+            summary=summary,
+        )
 
     def run(self, message: str) -> AssistantMessage:
         """执行一轮对话，返回最终的 assistant 消息。
@@ -83,7 +181,7 @@ class Agent:
             response = yield from self._call_model(streaming=streaming)
             self._history.append(response)
             if not response.tool_calls:
-                yield RunFinished(message=response)
+                yield RunFinished(message=response, usage=self.context_usage())
                 return
 
             requests = response.tool_calls
@@ -146,3 +244,62 @@ class Agent:
                 content = f"Tool '{request.tool_name}' failed: {exc}"
 
         return ToolResponse(content=content, tool_call_id=request.id)
+
+    def _apply_reasoning_effort(self) -> None:
+        if isinstance(self.model, ReasoningEffortModel):
+            self.model.set_reasoning_effort(self._reasoning_effort)
+
+    def _summarize(self, messages: Sequence[Context]) -> str:
+        transcript = _render_transcript(messages)
+        prompt = [
+            SystemMessage(content=COMPACT_SYSTEM_PROMPT),
+            UserMessage(
+                content=f"{COMPACT_INSTRUCTION}\n\n--- 对话记录 ---\n{transcript}"
+            ),
+        ]
+        # 摘要只需要纯文本：支持时临时关闭工具，避免模型又发起工具调用。
+        tool_control = self.model if isinstance(self.model, ToolControlModel) else None
+        if tool_control is not None:
+            tool_control.set_tools_enabled(False)
+        try:
+            response = self.model(prompt)
+        finally:
+            if tool_control is not None:
+                tool_control.set_tools_enabled(True)
+        summary = (response.content or "").strip()
+        if not summary:
+            raise MiniAgentError("模型没有返回可用的摘要，上下文未压缩")
+        return summary
+
+
+def _split_turns(messages: Sequence[Context]) -> list[list[Context]]:
+    """按用户消息/摘要边界切分轮次，保证工具调用与结果不被拆开。"""
+    turns: list[list[Context]] = []
+    for message in messages:
+        if message.type in ("user", "summary") or not turns:
+            turns.append([message])
+        else:
+            turns[-1].append(message)
+    return turns
+
+
+def _render_transcript(messages: Sequence[Context]) -> str:
+    blocks: list[str] = []
+    for message in messages:
+        if isinstance(message, ToolResponse):
+            blocks.append(f"[工具结果 {message.tool_call_id}]\n{message.content}")
+        elif isinstance(message, AssistantMessage):
+            if message.content:
+                blocks.append(f"[助手]\n{message.content}")
+            for call in message.tool_calls:
+                blocks.append(
+                    f"[助手请求工具 {call.tool_name}] "
+                    f"{json.dumps(call.params, ensure_ascii=False)}"
+                )
+        elif isinstance(message, SummaryMessage):
+            blocks.append(f"[历史摘要]\n{message.content}")
+        elif isinstance(message, UserMessage):
+            blocks.append(f"[用户]\n{message.content}")
+        else:
+            blocks.append(f"[{message.type}]\n{message.content}")
+    return "\n\n".join(blocks)

@@ -52,6 +52,22 @@
     display: none;
   }
 
+  .reasoning-control {
+    padding: 5px 6px;
+  }
+
+  .reasoning-label {
+    display: none;
+  }
+
+  .context-compact span {
+    display: none;
+  }
+
+  .context-compact {
+    padding: 5px;
+  }
+
   .messages {
     --gutter: 42px;
     --rail-x: 16px;

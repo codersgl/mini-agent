@@ -13,7 +13,13 @@ from openai.types.chat import (
 )
 
 from ..core.config import ModelConfig
-from ..core.messages import AssistantMessage, Context, ToolRequest, ToolResponse
+from ..core.messages import (
+    AssistantMessage,
+    Context,
+    SummaryMessage,
+    ToolRequest,
+    ToolResponse,
+)
 from ..core.model import MessageDone, ModelEvent, ReasoningChunk, TextChunk
 from ..tools import ToolRegistry
 
@@ -32,13 +38,24 @@ class OpenAICompatibleModel:
         tools: ToolRegistry | None = None,
     ) -> None:
         self.model_name = config.model_name
+        self.provider_name = config.provider.name
         self.tools = tools or ToolRegistry()
+        self.reasoning_effort: str | None = None
+        self._tools_enabled = True
         self.client = OpenAI(
             base_url=config.provider.base_url,
             api_key=config.provider.api_key,
             timeout=config.provider.timeout,
             max_retries=config.provider.max_retries,
         )
+
+    def set_reasoning_effort(self, effort: str | None) -> None:
+        """运行期调整思考强度；``None`` 表示不传该参数、沿用模型默认。"""
+        self.reasoning_effort = effort
+
+    def set_tools_enabled(self, enabled: bool) -> None:
+        """临时关闭/恢复工具；上下文压缩时只需要纯文本摘要。"""
+        self._tools_enabled = enabled
 
     def __call__(self, messages: Sequence[Context]) -> AssistantMessage:
         resp = self.client.chat.completions.create(**self._payload(messages))
@@ -53,9 +70,11 @@ class OpenAICompatibleModel:
             for tc in (msg.tool_calls or [])
             if tc.type == "function"
         ]
+        reasoning = getattr(msg, "reasoning_content", None)
         return AssistantMessage(
             content=msg.content or "",
             tool_calls=tool_calls,
+            reasoning_content=reasoning if isinstance(reasoning, str) else "",
         )
 
     def stream(self, messages: Sequence[Context]) -> Iterator[ModelEvent]:
@@ -64,6 +83,7 @@ class OpenAICompatibleModel:
             **self._payload(messages), stream=True
         )
         parts: list[str] = []
+        reasoning_parts: list[str] = []
         pending: dict[int, dict[str, str]] = {}
 
         for chunk in stream:
@@ -74,6 +94,7 @@ class OpenAICompatibleModel:
                 delta, "reasoning", None
             )
             if isinstance(reasoning, str) and reasoning:
+                reasoning_parts.append(reasoning)
                 yield ReasoningChunk(text=reasoning)
             if delta.content:
                 parts.append(delta.content)
@@ -101,20 +122,56 @@ class OpenAICompatibleModel:
             if slot["name"]
         ]
         yield MessageDone(
-            message=AssistantMessage(content="".join(parts), tool_calls=tool_calls)
+            message=AssistantMessage(
+                content="".join(parts),
+                tool_calls=tool_calls,
+                reasoning_content="".join(reasoning_parts),
+            )
         )
 
     def _payload(self, messages: Sequence[Context]) -> dict[str, Any]:
-        schemas = cast(list[ChatCompletionToolParam], self.tools.schemas())
-        return {
+        schemas = (
+            cast(list[ChatCompletionToolParam], self.tools.schemas())
+            if self._tools_enabled
+            else []
+        )
+        payload: dict[str, Any] = {
             "model": self.model_name,
-            "messages": cast(list[ChatCompletionMessageParam], _to_wire(messages)),
+            "messages": cast(
+                list[ChatCompletionMessageParam],
+                _to_wire(messages, include_reasoning=self.provider_name == "deepseek"),
+            ),
             "tools": schemas if schemas else Omit(),
             "tool_choice": "auto" if schemas else Omit(),
         }
+        if self.reasoning_effort:
+            payload.update(self._reasoning_payload())
+        return payload
+
+    def _reasoning_payload(self) -> dict[str, Any]:
+        """把统一的思考强度映射为 provider 参数。
+
+        DeepSeek 的 OpenAI 格式用 ``thinking`` 开关关闭思考，思考强度则用
+        ``reasoning_effort``；两者通过 ``extra_body`` 与顶层参数组合。
+        """
+        effort = self.reasoning_effort
+        if not effort:
+            return {}
+
+        if self.provider_name == "deepseek":
+            if effort == "none":
+                return {"extra_body": {"thinking": {"type": "disabled"}}}
+            return {
+                "reasoning_effort": effort,
+                "extra_body": {"thinking": {"type": "enabled"}},
+            }
+
+        return {"reasoning_effort": effort}
 
 
-def _to_wire(ctxs: Sequence[Context]) -> list[dict[str, Any]]:
+def _to_wire(
+    ctxs: Sequence[Context], *, include_reasoning: bool = False
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for c in ctxs:
         if isinstance(c, ToolResponse):
@@ -139,7 +196,16 @@ def _to_wire(ctxs: Sequence[Context]) -> list[dict[str, Any]]:
                     }
                     for tc in c.tool_calls
                 ]
+            if include_reasoning and c.reasoning_content:
+                # DeepSeek 在请求携带 tools 时要求回传上一轮的思考内容。
+                msg["reasoning_content"] = c.reasoning_content
             out.append(msg)
+        elif isinstance(c, SummaryMessage):
+            # 摘要并入 system 消息：部分 OpenAI 兼容 provider 只接受一条 system。
+            if out and out[-1]["role"] == "system":
+                out[-1]["content"] = f"{out[-1]['content']}\n\n{c.content}"
+            else:
+                out.append({"role": "system", "content": c.content})
         else:
             out.append({"role": c.type, "content": c.content})
     return out

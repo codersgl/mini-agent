@@ -3,6 +3,7 @@
 import { scrollToBottom } from "../ui/scroll.js";
 import {
   appendAssistantStatic,
+  appendContextMarker,
   appendToolCard,
   appendUserMessage,
   clearMessages,
@@ -29,14 +30,22 @@ export function renderHistory(messages) {
   }
 
   for (const message of messages) {
+    if (message.type === "summary") {
+      appendContextMarker();
+      continue;
+    }
+
     if (message.type === "user") {
       appendUserMessage(message.content || "");
       continue;
     }
 
     if (message.type === "assistant") {
-      if (message.content) {
-        appendAssistantStatic(message.content);
+      if (message.content || message.reasoning_content) {
+        appendAssistantStatic(
+          message.content || "",
+          message.reasoning_content || "",
+        );
       }
       for (const call of message.tool_calls || []) {
         const hasResult = toolResults.has(call.id);

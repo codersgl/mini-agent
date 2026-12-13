@@ -44,3 +44,20 @@ class StreamingChatModel(Protocol):
     """在一次性调用之外额外提供流式接口；Agent 会在流式模式下优先使用。"""
 
     def stream(self, messages: Sequence[Context]) -> Iterator[ModelEvent]: ...
+
+
+@runtime_checkable
+class ReasoningEffortModel(Protocol):
+    """可选接口：运行期调整思考强度。
+
+    不实现该接口的模型仍可正常使用，``Agent`` 只会记录设置值而不下传。
+    """
+
+    def set_reasoning_effort(self, effort: str | None) -> None: ...
+
+
+@runtime_checkable
+class ToolControlModel(Protocol):
+    """可选接口：临时关闭工具（如上下文压缩时只想要纯文本摘要）。"""
+
+    def set_tools_enabled(self, enabled: bool) -> None: ...

@@ -6,6 +6,7 @@ import {
   formatBytes,
   formatDuration,
   formatJson,
+  formatTokens,
 } from "../js/core/utils.js";
 
 test("formatDuration", () => {
@@ -21,6 +22,16 @@ test("formatBytes", () => {
   assert.equal(formatBytes(512), "512 B");
   assert.equal(formatBytes(1536), "1.5 KB");
   assert.equal(formatBytes(2 * 1024 * 1024), "2.0 MB");
+});
+
+test("formatTokens", () => {
+  assert.equal(formatTokens(0), "0");
+  assert.equal(formatTokens(-5), "0");
+  assert.equal(formatTokens(999), "999");
+  assert.equal(formatTokens(1500), "1.5k");
+  assert.equal(formatTokens(15000), "15k");
+  assert.equal(formatTokens(1_200_000), "1.2m");
+  assert.equal(formatTokens(Number.NaN), "0");
 });
 
 test("formatJson handles circular values", () => {

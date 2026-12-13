@@ -68,6 +68,21 @@ def test_assistant_without_tool_calls_round_trips() -> None:
     assert Context.from_dict(message.to_dict()) == message
 
 
+def test_assistant_reasoning_content_round_trips() -> None:
+    message = AssistantMessage(content="done", reasoning_content="because")
+
+    data = message.to_dict()
+
+    assert data["reasoning_content"] == "because"
+    assert Context.from_dict(data) == message
+
+
+def test_empty_reasoning_content_is_omitted() -> None:
+    data = AssistantMessage(content="done").to_dict()
+
+    assert "reasoning_content" not in data
+
+
 def test_unknown_type_raises() -> None:
     with pytest.raises(ValueError):
         Context.from_dict({"type": "nope", "content": ""})
