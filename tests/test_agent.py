@@ -1,10 +1,7 @@
-import pytest
-
 from mini_agent import (
     Agent,
     AgentConfig,
     AssistantMessage,
-    MaxStepsExceeded,
     ToolRequest,
 )
 from mini_agent.tools import default_registry
@@ -22,11 +19,11 @@ class FakeModel:
         return self.responses.pop(0)
 
 
-def _agent(model: FakeModel, max_step: int = 4) -> Agent:
+def _agent(model: FakeModel) -> Agent:
     return Agent(
         model=model,
         tools=default_registry(),
-        config=AgentConfig(max_step=max_step, system_prompt="test"),
+        config=AgentConfig(system_prompt="test"),
     )
 
 
@@ -78,12 +75,25 @@ def test_history_is_reset_but_system_prompt_is_kept() -> None:
     assert agent.history[0].type == "system"
 
 
-def test_raises_when_max_step_exceeded() -> None:
-    loop = AssistantMessage(
-        content="",
-        tool_calls=[ToolRequest(id="call_1", tool_name="echo", params={})],
-    )
-    agent = _agent(FakeModel(loop, loop), max_step=2)
+def test_loops_until_model_stops_calling_tools() -> None:
+    rounds = [
+        AssistantMessage(
+            content="",
+            tool_calls=[
+                ToolRequest(
+                    id=f"call_{index}",
+                    tool_name="echo",
+                    params={"text": str(index)},
+                )
+            ],
+        )
+        for index in range(12)
+    ]
+    model = FakeModel(*rounds, AssistantMessage(content="done"))
+    agent = _agent(model)
 
-    with pytest.raises(MaxStepsExceeded):
-        agent.run("loop forever")
+    response = agent.run("many rounds")
+
+    assert response.content == "done"
+    tool_messages = [m for m in agent.history if m.type == "tool"]
+    assert len(tool_messages) == 12

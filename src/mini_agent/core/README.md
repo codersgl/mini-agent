@@ -22,7 +22,7 @@
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
 | `history.py` | `HistoryStore` 端口 + `InMemoryHistoryStore` |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
-| `errors.py` | `MiniAgentError` / `ConfigError` / `MaxStepsExceeded` |
+| `errors.py` | `MiniAgentError` / `ConfigError` |
 
 ## 端口
 
@@ -34,15 +34,16 @@
 
 ## 主循环语义
 
-`run(message)`：
+`run(message)` 与 `run_stream(message)` 共用同一套循环：
 
 1. 追加 `UserMessage`。
-2. 最多循环 `max_step` 次：调用模型，追加 `AssistantMessage`。
-3. 没有 `tool_calls` 时返回该消息。
-4. 有 `tool_calls` 时逐个执行并追加 `ToolResponse`，进入下一轮。
-5. 超过 `max_step` 抛 `MaxStepsExceeded`。
+2. 循环调用模型，追加 `AssistantMessage`；某次回复没有 `tool_calls` 即结束本轮。
+3. 有 `tool_calls` 时逐个执行并追加 `ToolResponse`，进入下一轮。
 
-`run_stream(message)` 与 `run` 语义一致，额外产出运行时事件；模型未实现 `stream`
+循环不设步数上限，终止方式只有两种：模型不再请求工具，或用户主动中断
+（CLI 的 `Ctrl+C`、Web 断开连接）。中断由调用方控制，核心层不轮询取消信号。
+
+`run_stream(message)` 语义与 `run` 一致，额外产出运行时事件；模型未实现 `stream`
 时退化为一次性调用，整段文本作为一个 `text` 事件，事件序列保持一致。
 
 工具执行（`_execute`）不会向调用方抛错：
@@ -50,6 +51,8 @@
 - 未知工具 → 回传 `Unknown tool: <name>`。
 - 工具异常 → 回传 `Tool '<name>' failed: <exc>`。
 - 无论成功失败，都写入 `ToolResponse` 并继续循环。
+- 中断（`Ctrl+C` 或生成器关闭）落在工具执行期间时，剩余调用会补写
+  `INTERRUPTED_TOOL_RESULT` 占位结果，保证 `tool_calls` 与 `tool` 消息成对。
 
 ## 历史与恢复
 

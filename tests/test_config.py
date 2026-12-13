@@ -12,7 +12,6 @@ ENV_KEYS = [
     "MINI_AGENT_BASE_URL",
     "MINI_AGENT_TIMEOUT",
     "MINI_AGENT_MAX_RETRIES",
-    "MINI_AGENT_MAX_STEP",
     "MINI_AGENT_SYSTEM_PROMPT",
 ]
 
@@ -27,7 +26,6 @@ CONFIG = textwrap.dedent(
     [agent]
     provider = "test"
     model = "test-model"
-    max_step = 3
     system_prompt = "hi"
     """
 )
@@ -75,7 +73,6 @@ def test_loads_provider_and_agent_settings(tmp_path: Path) -> None:
     assert settings.model.model_name == "test-model"
     assert settings.model.provider.base_url == "https://example.com"
     assert settings.model.provider.api_key == "sk-test"
-    assert settings.agent.max_step == 3
     assert settings.agent.system_prompt == "hi"
 
 
@@ -102,7 +99,6 @@ def test_local_config_overrides_default(config_dir: Path) -> None:
     assert settings.model.provider.timeout == 9
     # 未被覆盖的字段保留基础配置
     assert settings.model.provider.base_url == "https://example.com"
-    assert settings.agent.max_step == 3
 
 
 def test_local_config_can_stand_alone(config_dir: Path) -> None:

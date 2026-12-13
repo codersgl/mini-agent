@@ -8,8 +8,8 @@ from mini_agent import (
     AgentConfig,
     AssistantMessage,
     MessageDone,
+    MiniAgentError,
     TextChunk,
-    ToolRequest,
 )
 from mini_agent.storage import SqliteHistoryStore
 from mini_agent.tools import ToolRegistry
@@ -31,16 +31,11 @@ class EchoModel:
         return AssistantMessage(content=f"echo:{last.content}")
 
 
-class LoopingModel:
-    """永远发起工具调用，用于触发 MaxStepsExceeded。"""
+class FailingModel:
+    """抛可预期错误，用于验证接口层的错误映射。"""
 
     def __call__(self, messages):
-        return AssistantMessage(
-            content="",
-            tool_calls=[
-                ToolRequest(id="call_1", tool_name="echo", params={"text": "x"})
-            ],
-        )
+        raise MiniAgentError("boom")
 
 
 class StreamingEchoModel:
@@ -63,12 +58,12 @@ def _parse_sse(body: str) -> list[dict]:
     ]
 
 
-def _factory(model, max_step: int = 4):
+def _factory(model):
     def build(**kwargs):
         return Agent(
             model=model,
             tools=ToolRegistry(),
-            config=AgentConfig(max_step=max_step, system_prompt="test"),
+            config=AgentConfig(system_prompt="test"),
             history=kwargs.get("history"),
         )
 
@@ -79,10 +74,10 @@ def _factory(model, max_step: int = 4):
 def make_client(tmp_path: Path):
     db_path = tmp_path / "sessions.db"
 
-    def factory(model=None, max_step: int = 4):
+    def factory(model=None):
         manager = SessionManager(
             store=SqliteHistoryStore(db_path),
-            factory=_factory(model or EchoModel(), max_step),
+            factory=_factory(model or EchoModel()),
         )
         return TestClient(create_app(manager, static_dir=None))
 
@@ -166,16 +161,16 @@ def test_empty_message_is_rejected(make_client) -> None:
     assert response.status_code == 422
 
 
-def test_max_steps_error_maps_to_400(make_client) -> None:
-    client = make_client(LoopingModel(), max_step=2)
+def test_model_error_maps_to_400(make_client) -> None:
+    client = make_client(FailingModel())
     session_id = _new_session(client)
 
     response = client.post(
-        f"/sessions/{session_id}/messages", json={"message": "loop"}
+        f"/sessions/{session_id}/messages", json={"message": "boom"}
     )
 
     assert response.status_code == 400
-    assert "最大步数" in response.json()["detail"]
+    assert "boom" in response.json()["detail"]
 
 
 def test_stream_endpoint_pushes_incremental_text(make_client) -> None:
@@ -196,17 +191,17 @@ def test_stream_endpoint_pushes_incremental_text(make_client) -> None:
 
 
 def test_stream_endpoint_reports_error_event(make_client) -> None:
-    client = make_client(LoopingModel(), max_step=2)
+    client = make_client(FailingModel())
     session_id = _new_session(client)
 
     response = client.post(
-        f"/sessions/{session_id}/messages/stream", json={"message": "loop"}
+        f"/sessions/{session_id}/messages/stream", json={"message": "boom"}
     )
 
     assert response.status_code == 200
     events = _parse_sse(response.text)
     assert events[-1]["type"] == "error"
-    assert "最大步数" in events[-1]["detail"]
+    assert "boom" in events[-1]["detail"]
 
 
 def test_serves_static_frontend(tmp_path: Path) -> None:

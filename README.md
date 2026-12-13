@@ -38,11 +38,13 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
 之后，用于给 Agent 提供项目约定。
 
 - `[providers.*]`：`base_url`、`api_key_env`、`timeout`、`max_retries`。
-- `[agent]`：`provider`、`model`、`max_step`、`system_prompt`（基础提示词，
-  会被启动目录的 `AGENTS.md` 追加）。
+- `[agent]`：`provider`、`model`、`system_prompt`（基础提示词，会被启动目录的
+  `AGENTS.md` 追加）。
+- 主循环不设步数上限：模型不再请求工具时结束；CLI 用 `Ctrl+C`、Web 用停止按钮
+  可随时中断，中断后的历史仍可继续使用。
 - 环境变量覆盖：`MINI_AGENT_PROVIDER`、`MINI_AGENT_MODEL`、
   `MINI_AGENT_BASE_URL`、`MINI_AGENT_TIMEOUT`、`MINI_AGENT_MAX_RETRIES`、
-  `MINI_AGENT_MAX_STEP`、`MINI_AGENT_SYSTEM_PROMPT`。
+  `MINI_AGENT_SYSTEM_PROMPT`。
 
 ## 内置工具
 

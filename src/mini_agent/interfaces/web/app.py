@@ -76,13 +76,17 @@ def create_app(
 
         def events() -> Iterator[str]:
             with session.lock:
+                stream = session.agent.run_stream(body.message)
                 try:
-                    for event in session.agent.run_stream(body.message):
+                    for event in stream:
                         yield _sse(event.to_dict())
                 except MiniAgentError as exc:
                     yield _sse({"type": "error", "detail": str(exc)})
-                    return
-                manager.save(session_id, session.agent)
+                finally:
+                    # 客户端中止（停止按钮）时关闭流：核心层会补齐中断的
+                    # 工具结果，历史仍可复用；随后落盘已产生的部分。
+                    stream.close()
+                    manager.save(session_id, session.agent)
 
         return StreamingResponse(
             events(),

@@ -49,7 +49,7 @@ def _agent(history: list[Context] | None = None) -> Agent:
     return Agent(
         model=FakeModel(AssistantMessage(content="ok")),
         tools=default_registry(),
-        config=AgentConfig(max_step=2, system_prompt="current"),
+        config=AgentConfig(system_prompt="current"),
         history=history,
     )
 

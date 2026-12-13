@@ -32,7 +32,6 @@ class ModelConfig:
 
 @dataclass
 class AgentConfig:
-    max_step: int = 8
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
 
 
@@ -128,10 +127,6 @@ def load_settings(path: str | Path | None = None) -> Settings:
     )
     provider = _resolve_provider(provider_name, providers_raw)
 
-    max_step = int(os.getenv("MINI_AGENT_MAX_STEP") or agent_raw.get("max_step", 8))
-    if max_step <= 0:
-        raise ConfigError("max_step 必须大于 0")
-
     # 启动目录下的 AGENTS.md 作为项目级指令，追加到配置的基础系统提示词之后。
     system_prompt = os.getenv("MINI_AGENT_SYSTEM_PROMPT") or agent_raw.get(
         "system_prompt", DEFAULT_SYSTEM_PROMPT
@@ -145,5 +140,5 @@ def load_settings(path: str | Path | None = None) -> Settings:
             or agent_raw.get("model", "deepseek-chat"),
             provider=provider,
         ),
-        agent=AgentConfig(max_step=max_step, system_prompt=system_prompt),
+        agent=AgentConfig(system_prompt=system_prompt),
     )

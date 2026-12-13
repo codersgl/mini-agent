@@ -36,6 +36,8 @@ def _repl(agent: Agent) -> int:
 
         try:
             print(f"agent> {agent.run(line).content}")
+        except KeyboardInterrupt:
+            print("\n已中断，可以继续输入")
         except MiniAgentError as exc:
             print(f"error: {exc}", file=sys.stderr)
 
@@ -68,6 +70,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         print(agent.run(prompt).content)
+    except KeyboardInterrupt:
+        print("\n已中断", file=sys.stderr)
+        return 130
     except MiniAgentError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

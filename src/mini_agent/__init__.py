@@ -13,7 +13,7 @@ from .core.config import (
     Settings,
     load_settings,
 )
-from .core.errors import ConfigError, MaxStepsExceeded, MiniAgentError
+from .core.errors import ConfigError, MiniAgentError
 from .core.events import (
     ReasoningDelta,
     RunEvent,
@@ -52,7 +52,6 @@ __all__ = [
     "EchoTool",
     "HistoryStore",
     "InMemoryHistoryStore",
-    "MaxStepsExceeded",
     "MessageDone",
     "MiniAgentError",
     "ModelConfig",

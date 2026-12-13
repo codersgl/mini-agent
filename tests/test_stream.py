@@ -1,12 +1,9 @@
 import json
 
-import pytest
-
 from mini_agent import (
     Agent,
     AgentConfig,
     AssistantMessage,
-    MaxStepsExceeded,
     MessageDone,
     ReasoningChunk,
     ReasoningDelta,
@@ -17,6 +14,7 @@ from mini_agent import (
     ToolCallStarted,
     ToolRequest,
 )
+from mini_agent.core.agent import INTERRUPTED_TOOL_RESULT
 from mini_agent.tools import default_registry
 
 
@@ -39,11 +37,11 @@ class PlainModel:
         return AssistantMessage(content="plain")
 
 
-def _agent(model, max_step: int = 4) -> Agent:
+def _agent(model) -> Agent:
     return Agent(
         model=model,
         tools=default_registry(),
-        config=AgentConfig(max_step=max_step, system_prompt="test"),
+        config=AgentConfig(system_prompt="test"),
     )
 
 
@@ -120,15 +118,23 @@ def test_non_streaming_model_falls_back() -> None:
     assert events[-1].message.content == "plain"
 
 
-def test_max_step_exceeded() -> None:
-    request = ToolRequest(id="call_1", tool_name="echo", params={"text": "x"})
+def test_closing_stream_mid_tools_keeps_history_consistent() -> None:
+    requests = [
+        ToolRequest(id="call_1", tool_name="echo", params={"text": "a"}),
+        ToolRequest(id="call_2", tool_name="echo", params={"text": "b"}),
+    ]
     model = ScriptedStreamModel(
-        [MessageDone(message=AssistantMessage(content="", tool_calls=[request]))],
-        [MessageDone(message=AssistantMessage(content="", tool_calls=[request]))],
+        [MessageDone(message=AssistantMessage(content="", tool_calls=requests))]
     )
+    agent = _agent(model)
 
-    with pytest.raises(MaxStepsExceeded):
-        list(_agent(model, max_step=2).run_stream("loop"))
+    stream = agent.run_stream("go")
+    assert isinstance(next(stream), ToolCallStarted)
+    stream.close()
+
+    tool_messages = [m for m in agent.history if m.type == "tool"]
+    assert [m.tool_call_id for m in tool_messages] == ["call_1", "call_2"]
+    assert all(m.content == INTERRUPTED_TOOL_RESULT for m in tool_messages)
 
 
 def test_events_are_json_serializable() -> None:

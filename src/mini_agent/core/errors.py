@@ -7,7 +7,3 @@ class MiniAgentError(Exception):
 
 class ConfigError(MiniAgentError):
     """配置缺失或非法。"""
-
-
-class MaxStepsExceeded(MiniAgentError):
-    """Agent 在最大步数内没有收敛。"""
