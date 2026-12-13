@@ -1,153 +1,233 @@
-/* Tool calls */
+/* ------------------------------------------------------------------ */
+/* Tool calls: timeline rows that expand into a terminal pane          */
+/* ------------------------------------------------------------------ */
 
 .tool-call {
-  overflow: hidden;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  position: relative;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
 }
 
-.tool-call.is-running {
-  border-left-color: #d8b45a;
+/* 时间线：贯穿连续的工具调用，左侧对齐助手头像的中线。 */
+.tool-call::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* 绝对定位以 padding box 为准，减去卡片自身的 1px 边框。 */
+  left: calc(var(--rail-x) - var(--gutter) - 1.5px);
+  width: 1px;
+  content: "";
+  background: var(--line-strong);
 }
 
-.tool-call.is-error {
-  border-left-color: var(--err);
+.tool-call:not(:last-child)::before {
+  bottom: calc(-1 * var(--tool-gap));
 }
 
-.tool-call.is-missing {
-  border-left-color: var(--line-strong);
+.tool-node {
+  position: absolute;
+  top: 10px;
+  left: calc(var(--rail-x) - var(--gutter) - 10px);
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.tool-node svg {
+  width: 12px;
+  height: 12px;
+}
+
+.tool-spinner {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.tool-call.is-running .tool-node {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.tool-call.is-error .tool-node {
+  color: #fff;
+  background: var(--err);
+  border-color: var(--err);
+}
+
+.tool-call.is-missing .tool-node {
+  color: var(--faint);
+  border-style: dashed;
 }
 
 .tool-head {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
-  padding: 10px 12px;
+  min-height: 38px;
+  padding: 6px 8px 6px 12px;
   cursor: pointer;
   list-style: none;
   user-select: none;
+  border-radius: 10px;
+  transition: background 0.15s ease;
+}
+
+.tool-head::-webkit-details-marker {
+  display: none;
 }
 
 .tool-head:hover {
   background: var(--panel-2);
 }
 
-.tool-glyph {
-  display: inline-grid;
-  place-items: center;
-  min-width: 24px;
-  height: 22px;
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 700;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+.tool-call[open] {
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+.tool-call[open] > .tool-head {
+  border-radius: 9px 9px 0 0;
 }
 
 .tool-name {
+  flex: 0 0 auto;
   font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tool-arg {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-arg:empty {
+  display: none;
+}
+
+.tool-note {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--err);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-note:empty {
+  display: none;
 }
 
 .tool-elapsed {
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: 9.5px;
-}
-
-.tool-state {
-  padding: 2px 7px;
+  flex: 0 0 auto;
   margin-left: auto;
-  color: var(--faint);
+  color: var(--muted);
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-}
-
-.tool-call.is-running .tool-state {
-  color: #b38b2c;
-  border-color: rgba(179, 139, 44, 0.4);
-}
-
-.tool-call.is-error .tool-state {
-  color: var(--err);
-  border-color: color-mix(in srgb, var(--err) 38%, transparent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .tool-chevron {
+  flex: 0 0 auto;
   width: 14px;
   height: 14px;
   color: var(--faint);
   transition: transform 0.18s ease;
 }
 
-.tool-call[open] .tool-chevron {
+.tool-call[open] > .tool-head .tool-chevron {
   transform: rotate(180deg);
 }
 
 .tool-body {
-  padding: 0 12px 12px;
-  border-top: 1px dashed var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
 }
 
-.tool-section {
-  padding-top: 10px;
+.tool-params {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.tool-param {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+.tool-param dt {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.tool-param dd {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .tool-label-row {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin-bottom: 5px;
-}
-
-.tool-label {
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  margin-bottom: 6px;
 }
 
 .tool-output-meta {
-  margin-left: auto;
-  color: var(--faint);
+  color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 12px;
 }
 
-.tool-params,
+.tool-label-row .copy-button {
+  margin-left: auto;
+}
+
 .tool-output {
-  padding: 8px 10px;
+  max-height: 360px;
+  padding: 10px 12px;
   margin: 0;
   overflow: auto;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
-  border-radius: 8px;
-}
-
-.tool-params {
-  max-height: 170px;
-  color: var(--muted);
   background: var(--panel-2);
-}
-
-.tool-output {
-  max-height: 320px;
-  color: var(--ink);
+  border-radius: 8px;
 }
 
 .tool-call.is-error .tool-output {
   color: var(--err);
+  background: var(--err-soft);
 }
-

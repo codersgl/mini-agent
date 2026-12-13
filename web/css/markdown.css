@@ -2,7 +2,7 @@
 .md {
   color: var(--ink);
   font-size: 15px;
-  line-height: 1.74;
+  line-height: 1.75;
   overflow-wrap: anywhere;
 }
 
@@ -15,9 +15,15 @@
 }
 
 .md a {
-  color: var(--accent);
-  text-decoration-thickness: 1px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
+}
+
+.md a:hover {
+  text-decoration-color: var(--ink);
 }
 
 .md strong {
@@ -38,10 +44,9 @@
 .md h4,
 .md h5,
 .md h6 {
-  margin: 1.15em 0 0.5em;
-  font-weight: 680;
-  line-height: 1.32;
-  letter-spacing: -0.01em;
+  margin: 1.2em 0 0.5em;
+  font-weight: 700;
+  line-height: 1.35;
 }
 
 .md > :first-child {
@@ -127,7 +132,7 @@
 
 .md table {
   width: 100%;
-  font-size: 13px;
+  font-size: 13.5px;
   border-collapse: collapse;
 }
 
@@ -140,10 +145,8 @@
 
 .md th {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 650;
   background: var(--panel-2);
 }
 
@@ -152,11 +155,10 @@
 }
 
 .md .inline-code {
-  padding: 0.1em 0.38em;
-  font-size: 0.87em;
+  padding: 0.1em 0.36em;
+  font-size: max(12px, 0.86em);
   background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 5px;
 }
 
 .md .notice {
@@ -182,8 +184,7 @@
   padding: 9px 0;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  font-size: 12px;
 }
 
 .thinking i {
@@ -204,6 +205,7 @@
 
 .thinking-label {
   margin-left: 3px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Reasoning */
@@ -211,7 +213,7 @@
 .reasoning {
   margin: 0 0 10px;
   overflow: hidden;
-  background: var(--panel-2);
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
@@ -220,23 +222,21 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 8px 11px;
+  min-height: 36px;
+  padding: 6px 10px 6px 12px;
   color: var(--muted);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: 0.05em;
+  font-size: 12px;
   cursor: pointer;
   list-style: none;
   user-select: none;
 }
 
-.reasoning-head::-webkit-details-marker,
-.tool-head::-webkit-details-marker {
+.reasoning-head::-webkit-details-marker {
   display: none;
 }
 
 .reasoning-head:hover {
-  color: var(--ink);
+  background: var(--panel-2);
 }
 
 .reasoning-icon {
@@ -250,23 +250,21 @@
 }
 
 .reasoning-state {
-  padding: 1px 6px;
-  color: var(--faint);
-  font-size: 9.5px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .reasoning.is-live .reasoning-state {
   color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
 }
 
 .reasoning-chevron {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   margin-left: auto;
+  color: var(--faint);
   transition: transform 0.18s ease;
 }
 
@@ -279,13 +277,13 @@
   padding: 10px 14px 12px;
   overflow: auto;
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.68;
+  font-size: 13.5px;
+  line-height: 1.7;
   border-top: 1px solid var(--line);
 }
 
 .reasoning-body .inline-code {
-  background: var(--panel);
+  background: var(--panel-2);
 }
 
 /* Code blocks */
@@ -294,36 +292,33 @@
   margin: 12px 0;
   overflow: hidden;
   background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 
 .code-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 9px 7px 13px;
+  padding: 5px 7px 5px 13px;
   background: var(--panel-2);
   border-bottom: 1px solid var(--line);
 }
 
 .code-head span {
-  color: var(--faint);
+  color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-size: 12px;
 }
 
 .copy-button {
-  padding: 3px 7px;
+  padding: 3px 8px;
   color: var(--muted);
-  font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 
@@ -341,4 +336,3 @@
   line-height: 1.62;
   tab-size: 2;
 }
-

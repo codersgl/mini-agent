@@ -46,3 +46,10 @@ export function escapeHtml(value) {
       })[character],
   );
 }
+
+/* 折叠空白并按字符数截断（按码点计数，避免切碎 emoji）。 */
+export function clipText(text, limit) {
+  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length > limit ? `${chars.slice(0, limit - 1).join("")}…` : flat;
+}

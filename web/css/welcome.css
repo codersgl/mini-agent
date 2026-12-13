@@ -2,39 +2,28 @@
 /* Welcome                                                             */
 /* ------------------------------------------------------------------ */
 
-.welcome {
-  padding: clamp(20px, 5vh, 62px) 0 24px;
+/* 只有欢迎页时在消息区内垂直居中；有对话内容后自动贴顶。 */
+.messages > .welcome {
+  margin: auto;
 }
 
-.welcome-kicker {
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
+.welcome {
+  padding: 24px 0;
 }
 
 .welcome h2 {
-  max-width: 12ch;
-  margin: 14px 0 17px;
-  font-family: var(--serif);
-  font-size: clamp(36px, 5vw, 58px);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.04;
-}
-
-.welcome h2 .accent {
-  color: var(--accent);
-  font-style: italic;
+  margin: 0 0 12px;
+  font-size: clamp(30px, 4vw, 42px);
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .welcome p {
   max-width: 58ch;
-  margin: 0 0 30px;
+  margin: 0 0 28px;
   color: var(--muted);
   font-size: 14.5px;
-  line-height: 1.8;
+  line-height: 1.75;
 }
 
 .welcome-grid {
@@ -46,29 +35,19 @@
 .welcome-card {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  min-height: 126px;
-  padding: 16px;
+  gap: 6px;
+  padding: 14px 16px;
   color: var(--ink);
   text-align: left;
   cursor: pointer;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  border-radius: 12px;
+  transition: border-color 0.15s ease;
 }
 
 .welcome-card:hover {
   border-color: var(--accent);
-  box-shadow: var(--shadow);
-  transform: translateY(-2px);
-}
-
-.card-index {
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
 }
 
 .welcome-card strong {
@@ -76,24 +55,8 @@
   font-weight: 650;
 }
 
-.welcome-card span:last-child {
+.welcome-card span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.6;
 }
-
-.welcome-note {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-top: 23px;
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: 10.5px;
-}
-
-.welcome-note code {
-  color: var(--muted);
-  font-size: 10.5px;
-}
-

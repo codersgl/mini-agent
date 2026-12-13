@@ -14,27 +14,28 @@ web/
 │   └── favicon.svg
 ├── tests/
 │   ├── markdown.test.js # Markdown 渲染器单元测试（node:test）
+│   ├── tools.test.js     # 工具调用摘要的单元测试
 │   └── utils.test.js    # 纯函数单元测试
 ├── css/
 │   ├── base.css        # 设计变量、暗色主题、reset、整体网格
-│   ├── sidebar.css     # 侧栏、会话卡片、快捷提示
+│   ├── sidebar.css     # 侧栏、页脚状态与通用图标按钮
 │   ├── chat.css        # 聊天外壳：顶栏、消息滚动区
 │   ├── messages.css    # 消息布局、头像、气泡
 │   ├── markdown.css    # Markdown 排版、思考过程、代码块
-│   ├── tools.css       # 工具调用时间线卡片
+│   ├── tools.css       # 工具调用时间线
 │   ├── welcome.css     # 欢迎页与示例卡片
-│   ├── composer.css    # 输入框与发送/停止按钮
+│   ├── composer.css    # 输入框、排队提示、发送/停止、跳到最新
 │   ├── overlays.css    # toast、遮罩、noscript
 │   └── responsive.css  # 响应式、动效降级与 keyframes
 └── js/
     ├── main.js         # 入口：初始化并启动会话恢复
     ├── core/           # 与业务无关的基础设施
     │   ├── api.js      # fetch 封装与错误提取
-    │   ├── config.js   # 存储键、默认文案、快捷提示词、头像 SVG
+    │   ├── config.js   # 存储键、欢迎页示例、头像 SVG
     │   ├── dom.js      # 页面节点集中查询
-    │   ├── state.js    # sessionId / streaming / AbortController 全局状态
+    │   ├── state.js    # sessionId / streaming / queued / AbortController
     │   ├── storage.js  # localStorage 安全读写
-    │   └── utils.js    # 时间、字节、JSON、HTML 转义
+    │   └── utils.js    # 时间、字节、JSON、HTML 转义、文本截断
     ├── chat/           # 对话业务
     │   ├── history.js  # 历史消息恢复与工具结果配对
     │   ├── markdown.js # 轻量 Markdown 渲染器
@@ -46,11 +47,12 @@ web/
         ├── clipboard.js
         ├── composer.js
         ├── events.js
-        ├── prompts.js
+        ├── queue.js    # 生成期间排队发送下一条消息
         ├── scroll.js
         ├── sidebar.js
         ├── status.js
         ├── theme.js
+        ├── title.js    # 对话标题（取首条用户消息）
         └── toast.js
 ```
 
@@ -66,6 +68,11 @@ web/
   避免每个增量都整段重排 Markdown。
 - 生成过程中发送按钮会切换为「停止」按钮，通过 `AbortController` 中断请求并
   保留已生成的部分内容。
+- 生成过程中按回车会把消息排队（显示在输入框上方，可取消），本轮正常结束后
+  自动发送（不清掉等待期间输入的草稿）；被停止或出错时不自动发送，而是把
+  消息放回输入框。连续排队会合并成一条。
+- 向上滚动离开底部后出现「跳到最新」按钮；追加内容时只在原本贴底的情况下
+  自动跟随。
 - 流式期间暂停 `aria-live` 播报，结束后通过隐藏的 live region 一次性补发最终
   内容，避免屏幕阅读器被高频增量刷屏。
 - 内置轻量 Markdown 渲染：标题、列表（含嵌套与任务列表）、表格、引用、
@@ -73,12 +80,17 @@ web/
   均可一键复制。
 - 思考过程来自 `reasoning` 事件，显示在可折叠面板中；在首个答案片段到达后
   自动收起，并标注耗时。
-- 工具调用以可折叠时间线卡片展示：运行状态、耗时、参数、输出行数/大小、
-  失败高亮与长输出折叠。
-- 支持新对话、重置上下文、复制会话 ID、亮/暗主题切换。
+- 工具调用以时间线展示：轨道对齐助手头像，节点表示运行中 / 完成 / 失败 /
+  已中断；折叠时摘要行写明工具与关键参数（失败时附带原因），展开后是键值
+  形式的参数与输出（含行数/大小，可复制）；运行中实时计时，长输出默认折叠。
+  流结束或被中断时仍在运行的工具会收尾为「已中断」；历史里带后端中断占位
+  结果（`core/agent.py` 的 `INTERRUPTED_TOOL_RESULT`）的工具同样按「已中断」
+  渲染。
+- 顶栏标题与页面标题取首条用户消息；没有消息时显示「新对话」。
+- 支持新对话（`Ctrl/⌘ K`）、重置上下文（需点击两次确认）、复制会话 ID、
+  亮/暗主题切换。
 - 历史中的工具调用按 `tool_call_id` 与结果配对后重新渲染。
-- 侧栏快捷入口与欢迎页示例卡片共用 `core/config.js` 的 `QUICK_PROMPTS`，
-  文案只需维护一处。
+- 欢迎页示例卡片来自 `core/config.js` 的 `QUICK_PROMPTS`，点击后填入输入框。
 
 所有 Markdown 都先转义 HTML，再生成受控标签，避免把模型输出当作 HTML 执行。
 

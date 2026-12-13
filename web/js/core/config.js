@@ -1,32 +1,27 @@
-/* 全局常量：存储键、默认文案与静态图标。 */
+/* 全局常量：存储键、欢迎页示例与静态图标。 */
 
 export const STORAGE_KEYS = {
   session: "mini-agent:session",
   theme: "mini-agent:theme",
 };
 
-export const DEFAULT_HINT = "本地接口 · 工具调用实时可见";
+/* 生成过程中的输入框占位文案：提示回车可以排队发送下一条。 */
+export const STREAMING_PLACEHOLDER = "继续输入，回车排队发送下一条…";
 
-/* 侧栏快捷入口与欢迎页示例卡片共用同一份提示词，避免文案重复维护。 */
+/* 欢迎页的示例任务，点击后填入输入框。 */
 export const QUICK_PROMPTS = [
   {
     prompt: "用 bash 看一下当前目录里有哪些文件，并总结项目结构",
-    sidebarLabel: "查看当前目录",
-    cardIndex: "01",
     cardTitle: "看看项目结构",
     cardBody: "列出当前目录并总结这个仓库。",
   },
   {
     prompt: "读取 README.md，用三句话总结这个项目",
-    sidebarLabel: "总结 README.md",
-    cardIndex: "02",
     cardTitle: "总结 README",
     cardBody: "让 Agent 阅读文档并提炼重点。",
   },
   {
     prompt: "搜索项目里的 TODO 和 FIXME，并列出文件和行号",
-    sidebarLabel: "搜索 TODO",
-    cardIndex: "03",
     cardTitle: "搜索 TODO",
     cardBody: "用 grep 找出待办与遗留问题。",
   },

@@ -12,7 +12,7 @@
     top: 0;
     bottom: 0;
     left: 0;
-    width: min(320px, 88vw);
+    width: min(300px, 86vw);
     box-shadow: 22px 0 60px rgba(0, 0, 0, 0.36);
     transform: translateX(-102%);
     transition: transform 0.24s cubic-bezier(0.22, 0.8, 0.28, 1);
@@ -22,34 +22,40 @@
     transform: translateX(0);
   }
 
+  .new-chat-key {
+    display: none;
+  }
+
   .menu-toggle {
     display: inline-flex;
   }
 
   .chat-header {
-    padding: 11px 15px;
+    min-height: 48px;
+    padding: 8px 14px;
   }
 
-  .chat-heading h1 {
-    font-size: 19px;
+  /* 窄屏只留图标；进入确认状态时改为显示文字。 */
+  .ghost-button {
+    padding: 8px;
   }
 
-  .stream-pill {
+  .ghost-button span {
     display: none;
   }
 
-  .ghost-button {
-    padding: 8px;
-    font-size: 0;
+  .ghost-button.is-armed span {
+    display: inline;
   }
 
-  .ghost-button svg {
-    width: 17px;
-    height: 17px;
+  .ghost-button.is-armed svg {
+    display: none;
   }
 
   .messages {
-    padding: 22px 15px 8px;
+    --gutter: 42px;
+    --rail-x: 16px;
+    padding: 20px 14px 8px;
   }
 
   .message {
@@ -77,27 +83,20 @@
   }
 
   .welcome h2 {
-    font-size: clamp(32px, 10vw, 44px);
+    font-size: clamp(26px, 8vw, 34px);
   }
 
   .welcome-grid {
     grid-template-columns: 1fr;
   }
 
-  .welcome-card {
-    min-height: 0;
-  }
-
   .composer-wrap {
-    padding: 10px 12px 16px;
+    padding: 10px 12px 14px;
   }
 
-  .composer-meta span:first-child {
-    display: none;
-  }
-
-  .composer-meta {
-    justify-content: flex-end;
+  /* 16px 可避免 iOS Safari 聚焦输入框时自动放大页面。 */
+  #input {
+    font-size: 16px;
   }
 }
 

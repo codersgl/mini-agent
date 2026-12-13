@@ -102,7 +102,7 @@ export function setSessionLabel(sessionId) {
   }
 
   els.sessionId.textContent =
-    sessionId.length > 14 ? `${sessionId.slice(0, 12)}…` : sessionId;
+    sessionId.length > 10 ? `${sessionId.slice(0, 8)}…` : sessionId;
   els.sessionId.title = sessionId;
   els.copySession.disabled = false;
   els.resetChat.disabled = state.streaming;

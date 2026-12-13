@@ -6,7 +6,10 @@ import { resetSession, newChat } from "../chat/session.js";
 import { sendMessage, abortStreaming } from "../chat/stream.js";
 import { copyCode, copySessionId } from "./clipboard.js";
 import { autoResize, usePrompt } from "./composer.js";
+import { cancelQueue } from "./queue.js";
+import { bindJumpButton } from "./scroll.js";
 import { closeSidebar, openSidebar } from "./sidebar.js";
+import { armReset, disarmReset, isResetArmed } from "./status.js";
 import { applyTheme } from "./theme.js";
 
 export function bindEvents() {
@@ -30,9 +33,18 @@ export function bindEvents() {
   els.input.addEventListener("input", autoResize);
 
   els.newChat.addEventListener("click", newChat);
-  els.resetChat.addEventListener("click", resetSession);
+  els.resetChat.addEventListener("click", () => {
+    if (isResetArmed()) {
+      disarmReset();
+      resetSession();
+    } else {
+      armReset();
+    }
+  });
   els.copySession.addEventListener("click", copySessionId);
   els.stop.addEventListener("click", abortStreaming);
+  els.queueCancel.addEventListener("click", cancelQueue);
+  bindJumpButton();
 
   els.themeToggle.addEventListener("click", () => {
     const current = document.documentElement.dataset.theme;
@@ -77,6 +89,7 @@ export function bindEvents() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closeSidebar();
+      disarmReset();
     }
     const target = event.target;
     const typing =
@@ -98,4 +111,11 @@ export function bindEvents() {
       closeSidebar();
     }
   });
+
+  // 新对话按钮右侧的快捷键提示，按平台显示。
+  const platform =
+    navigator.userAgentData?.platform || navigator.platform || "";
+  els.newChatKey.textContent = /mac|iphone|ipad/i.test(platform)
+    ? "⌘K"
+    : "Ctrl K";
 }

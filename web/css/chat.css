@@ -3,6 +3,7 @@
 /* ------------------------------------------------------------------ */
 
 .chat {
+  --measure: 860px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -17,71 +18,44 @@
   gap: 18px;
   align-items: center;
   justify-content: space-between;
-  padding: 17px clamp(18px, 4vw, 38px);
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  min-height: 54px;
+  padding: 10px clamp(18px, 4vw, 38px);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
-  backdrop-filter: blur(12px);
 }
 
 .chat-heading {
   display: flex;
-  gap: 11px;
+  gap: 10px;
   align-items: center;
   min-width: 0;
 }
 
 .chat-heading h1 {
-  margin: 2px 0 0;
-  font-family: var(--serif);
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1;
-}
-
-.eyebrow {
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .header-actions {
   display: flex;
+  flex: 0 0 auto;
   gap: 10px;
   align-items: center;
-}
-
-.stream-pill {
-  display: inline-flex;
-  gap: 7px;
-  align-items: center;
-  padding: 6px 10px;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-}
-
-.pulse {
-  width: 6px;
-  height: 6px;
-  background: var(--ok);
-  border-radius: 50%;
-  animation: pulse-dot 2s ease-in-out infinite;
 }
 
 .ghost-button {
   display: inline-flex;
   gap: 7px;
   align-items: center;
-  padding: 8px 11px;
+  padding: 7px 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   background: transparent;
   border: 1px solid transparent;
@@ -90,8 +64,8 @@
 }
 
 .ghost-button svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 .ghost-button:hover:not(:disabled) {
@@ -105,14 +79,26 @@
   opacity: 0.45;
 }
 
+.ghost-button.is-armed,
+.ghost-button.is-armed:hover:not(:disabled) {
+  color: var(--err);
+  background: var(--err-soft);
+  border-color: color-mix(in srgb, var(--err) 40%, transparent);
+}
+
 .menu-toggle {
   display: none;
 }
 
 .messages {
+  --gutter: 52px;
+  --rail-x: 19px;
+  --tool-gap: 10px;
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
-  padding: 34px clamp(18px, 4vw, 38px) 12px;
+  padding: 26px clamp(18px, 4vw, 38px) 12px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -132,13 +118,20 @@
 }
 
 .messages > * {
-  width: min(860px, 100%);
-  margin-right: auto;
-  margin-bottom: 18px;
-  margin-left: auto;
+  flex: 0 0 auto;
+  width: min(var(--measure), 100%);
+  margin: 0 auto 18px;
 }
 
 .messages > *:last-child {
   margin-bottom: 0;
 }
 
+/* 工具卡片与助手正文左对齐，左侧留出头像列画时间线。 */
+.tool-run {
+  display: grid;
+  /* 折叠的 <details> 仍会把隐藏内容算进最小宽度；固定轨道宽度避免撑破列。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--tool-gap);
+  padding-left: var(--gutter);
+}

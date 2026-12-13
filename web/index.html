@@ -4,11 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f2efe6" id="metaThemeColor" />
     <meta
       name="description"
       content="mini-agent 本地 Web 控制台：与工具型 Agent 对话，实时查看每一次工具调用。"
     />
-    <title>mini-agent · console</title>
+    <title>mini-agent</title>
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="css/base.css" />
     <link rel="stylesheet" href="css/sidebar.css" />
@@ -43,7 +44,6 @@
           </span>
           <span class="brand-copy">
             <strong>mini-agent</strong>
-            <span>local tool console</span>
           </span>
         </div>
 
@@ -52,33 +52,42 @@
             <path d="M12 5v14M5 12h14" />
           </svg>
           <span>新对话</span>
+          <kbd class="new-chat-key" id="newChatKey" aria-hidden="true"></kbd>
         </button>
 
-        <section class="session-card" aria-labelledby="sessionLabel">
-          <div class="section-label" id="sessionLabel">当前会话</div>
-          <code class="session-id" id="sessionId">连接中…</code>
-          <button id="copySession" class="text-button" type="button" disabled>复制 ID</button>
-        </section>
-
-        <section class="quick-start" aria-labelledby="quickLabel">
-          <div class="section-label" id="quickLabel">试试这些</div>
-          <div class="quick-prompts" id="quickPrompts"></div>
-        </section>
-
         <div class="sidebar-footer">
-          <div class="connection" role="status">
-            <span class="status-dot connecting" id="statusDot"></span>
-            <span id="statusText">正在连接</span>
+          <div class="session-row">
+            <span class="session-label">会话</span>
+            <code class="session-id" id="sessionId">—</code>
+            <button
+              id="copySession"
+              class="icon-button on-dark"
+              type="button"
+              aria-label="复制会话 ID"
+              title="复制会话 ID"
+              disabled
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="11" height="11" rx="2" />
+                <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+              </svg>
+            </button>
           </div>
-          <button id="themeToggle" class="icon-button on-dark" type="button" aria-label="切换主题" title="切换主题">
-            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-            </svg>
-            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-              <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" />
-            </svg>
-          </button>
+          <div class="sidebar-status">
+            <div class="connection" role="status">
+              <span class="status-dot connecting" id="statusDot"></span>
+              <span id="statusText">正在连接</span>
+            </div>
+            <button id="themeToggle" class="icon-button on-dark" type="button" aria-label="切换主题" title="切换主题">
+              <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+              </svg>
+              <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" />
+              </svg>
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -99,19 +108,15 @@
                 <path d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <div>
-              <span class="eyebrow">workspace / local</span>
-              <h1>对话</h1>
-            </div>
+            <h1 id="chatTitle">新对话</h1>
           </div>
           <div class="header-actions">
-            <span class="stream-pill"><span class="pulse"></span>SSE 流式</span>
-            <button id="resetChat" class="ghost-button" type="button" disabled>
+            <button id="resetChat" class="ghost-button" type="button" aria-label="重置上下文" disabled>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
                 <path d="M4 10a8 8 0 1 1 2.3 6.2" />
                 <path d="M4 4v6h6" />
               </svg>
-              重置上下文
+              <span>重置上下文</span>
             </button>
           </div>
         </header>
@@ -119,6 +124,20 @@
         <div class="messages" id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
 
         <div class="composer-wrap">
+          <button id="jumpBottom" class="jump-bottom" type="button" aria-label="跳到最新消息" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14M6 13l6 6 6-6" />
+            </svg>
+          </button>
+          <div class="queue" id="queue" hidden>
+            <span class="queue-label">本轮结束后发送</span>
+            <span class="queue-text" id="queueText"></span>
+            <button id="queueCancel" class="queue-cancel" type="button" aria-label="取消排队，改为手动发送">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
           <form class="composer" id="composer" autocomplete="off">
             <textarea
               id="input"
@@ -132,7 +151,6 @@
               <svg class="send-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
-              <span class="spinner" aria-hidden="true"></span>
             </button>
             <button id="stop" class="send-button stop-button" type="button" aria-label="停止生成" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -140,10 +158,6 @@
               </svg>
             </button>
           </form>
-          <div class="composer-meta">
-            <span><span class="key">Enter</span> 发送 · <span class="key">Shift</span> + <span class="key">Enter</span> 换行</span>
-            <span id="composerHint">本地接口 · 工具调用实时可见</span>
-          </div>
         </div>
       </main>
     </div>
@@ -153,17 +167,9 @@
 
     <template id="welcomeTemplate">
       <section class="welcome">
-        <span class="welcome-kicker">mini-agent / web</span>
-        <h2>让工具替你<br /><span class="accent">把事情做完。</span></h2>
-        <p>
-          这是一个运行在本机的工具型 Agent。它可以读写文件、搜索代码、执行 shell，
-          并把每一步实时展示出来。先从一个具体的小任务开始。
-        </p>
+        <h2>有什么要我做的？</h2>
+        <p>运行在本机的工具型 Agent：读写文件、搜索代码、执行 shell，每一步实时可见。</p>
         <div class="welcome-grid"></div>
-        <div class="welcome-note">
-          <span class="status-dot online"></span>
-          所有请求只发送到本地 <code>127.0.0.1</code>
-        </div>
       </section>
     </template>
 

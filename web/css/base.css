@@ -2,18 +2,16 @@
 :root {
   color-scheme: light;
   --bg: #f2efe6;
-  --bg-deep: #e8e3d5;
   --panel: #fffdf8;
-  --panel-2: #f8f4ea;
+  --panel-2: #f5f0e4;
   --ink: #1c1f1a;
-  --muted: #6c7064;
-  --faint: #989b8e;
+  --muted: #63675b;
+  --faint: #7f8275;
   --line: #d9d3c2;
   --line-strong: #c7c0ac;
   --accent: #df572e;
   --accent-ink: #fff8f2;
   --accent-soft: #fbe3d9;
-  --ok: #4f8a5b;
   --err: #b63d2c;
   --err-soft: #f8e0da;
   --sidebar: #171a16;
@@ -21,26 +19,26 @@
   --sidebar-muted: #9da293;
   --sidebar-line: #2d332c;
   --shadow: 0 10px 30px rgba(32, 28, 18, 0.08);
-  --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  --sans: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono",
+    "Noto Sans Mono CJK SC", monospace;
+  --sans: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui,
+    -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
   --bg: #121511;
-  --bg-deep: #0e110e;
   --panel: #191d18;
   --panel-2: #20251f;
   --ink: #e9ecdf;
   --muted: #9aa093;
-  --faint: #747b6d;
+  --faint: #858c7e;
   --line: #31382f;
   --line-strong: #414a3e;
   --accent: #f0794f;
   --accent-ink: #20130d;
   --accent-soft: #3a241c;
-  --ok: #79b87f;
   --err: #e2735f;
   --err-soft: #3a211d;
   --sidebar: #0d100d;
@@ -62,10 +60,7 @@ body {
 body {
   margin: 0;
   overflow: hidden;
-  background:
-    radial-gradient(circle at 84% 6%, rgba(223, 87, 46, 0.1), transparent 30%),
-    radial-gradient(circle at 14% 94%, rgba(79, 138, 91, 0.08), transparent 28%),
-    var(--bg);
+  background: var(--bg);
   color: var(--ink);
   font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -99,7 +94,8 @@ button {
 
 button:focus-visible,
 textarea:focus-visible,
-a:focus-visible {
+a:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -112,8 +108,7 @@ pre {
 
 .app {
   display: grid;
-  grid-template-columns: 288px minmax(0, 1fr);
+  grid-template-columns: 264px minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
 }
-

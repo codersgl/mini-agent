@@ -3,10 +3,16 @@
 import { ASSISTANT_AVATAR, QUICK_PROMPTS } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { escapeHtml, formatDuration } from "../core/utils.js";
-import { isNearBottom, scrollToBottom } from "../ui/scroll.js";
+import { followScroll, isNearBottom, scrollToBottom } from "../ui/scroll.js";
+import { setChatTitle, titleIsDefault } from "../ui/title.js";
 import { renderMarkdown } from "./markdown.js";
 
 export function appendUserMessage(content) {
+  // 第一条用户消息同时成为对话标题。
+  if (titleIsDefault()) {
+    setChatTitle(content);
+  }
+
   const article = document.createElement("article");
   article.className = "message user";
 
@@ -88,9 +94,7 @@ export function appendText(ctx, text) {
   ctx.sawText = true;
   scheduleAnswerRender(ctx);
 
-  if (stick) {
-    scrollToBottom();
-  }
+  followScroll(stick);
 }
 
 export function appendReasoning(ctx, text) {
@@ -117,9 +121,7 @@ export function appendReasoning(ctx, text) {
   panel.querySelector(".reasoning-state").textContent = "思考中";
   scheduleReasoningRender(ctx);
 
-  if (stick) {
-    scrollToBottom();
-  }
+  followScroll(stick);
 }
 
 export function finalizeReasoning(ctx, { collapse = false } = {}) {
@@ -262,8 +264,20 @@ export function appendErrorBlock(detail) {
   scrollToBottom();
 }
 
+/* 连续的工具调用归到同一条时间线里：相邻的卡片共用一个容器。 */
+export function appendToolCard(card) {
+  let run = els.messages.lastElementChild;
+  if (!run || !run.classList.contains("tool-run")) {
+    run = document.createElement("div");
+    run.className = "tool-run";
+    els.messages.append(run);
+  }
+  run.append(card);
+}
+
 export function clearMessages({ welcome = false } = {}) {
   els.messages.replaceChildren();
+  setChatTitle("");
   if (welcome) {
     showWelcome();
   }
@@ -286,16 +300,12 @@ function createWelcomeCard(prompt) {
   card.type = "button";
   card.dataset.prompt = prompt.prompt;
 
-  const index = document.createElement("span");
-  index.className = "card-index";
-  index.textContent = prompt.cardIndex;
-
   const title = document.createElement("strong");
   title.textContent = prompt.cardTitle;
 
   const body = document.createElement("span");
   body.textContent = prompt.cardBody;
 
-  card.append(index, title, body);
+  card.append(title, body);
   return card;
 }

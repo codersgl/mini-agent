@@ -4,7 +4,8 @@ import { readError } from "../core/api.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { autoResize } from "../ui/composer.js";
-import { isNearBottom, scrollToBottom } from "../ui/scroll.js";
+import { cancelQueue, clearQueue, queueMessage } from "../ui/queue.js";
+import { followScroll, isNearBottom, scrollToBottom } from "../ui/scroll.js";
 import {
   announce,
   markConnectionError,
@@ -18,29 +19,50 @@ import {
   appendStoppedNote,
   appendText,
   appendUserMessage,
+  appendToolCard,
   beginAssistant,
   finalizeReasoning,
   flushAnswerRender,
   stopThinking,
 } from "./messages.js";
 import { createNewSession } from "./session.js";
-import { createToolCard, updateToolCard } from "./tools.js";
+import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
 
 /* 中断当前流式请求；未在生成时为无操作。 */
 export function abortStreaming() {
+  // 发送与停止共用同一个位置：发送后立刻误触（双击）不应把刚发出的请求中止。
+  if (performance.now() - state.streamStartedAt < STOP_GUARD_MS) {
+    return;
+  }
   state.abortController?.abort();
 }
 
-export async function sendMessage(rawMessage) {
+const STOP_GUARD_MS = 400;
+
+export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
   const message = String(rawMessage ?? "").trim();
-  if (!message || state.streaming) {
+  if (!message) {
     return;
   }
+
+  // 生成期间提交的消息先排队，本轮正常结束后自动发送。
+  if (state.streaming) {
+    // 已有排队消息时合并成一条，不丢内容。
+    queueMessage(state.queued ? `${state.queued}\n${message}` : message);
+    els.input.value = "";
+    autoResize();
+    return;
+  }
+
+  // 先进入生成状态：创建会话期间再次提交的消息会走排队，而不是并发发送。
+  setStreaming(true);
 
   if (!state.sessionId) {
     try {
       await createNewSession({ greeting: false });
     } catch (error) {
+      cancelQueue();
+      setStreaming(false);
       markConnectionError(error);
       appendErrorBlock(`无法创建会话：${error.message}`);
       return;
@@ -50,9 +72,10 @@ export async function sendMessage(rawMessage) {
   els.messages.querySelector(".welcome")?.remove();
   appendUserMessage(message);
   scrollToBottom();
-  els.input.value = "";
-  autoResize();
-  setStreaming(true);
+  if (!keepDraft) {
+    els.input.value = "";
+    autoResize();
+  }
 
   const ctx = {
     current: null,
@@ -60,7 +83,9 @@ export async function sendMessage(rawMessage) {
     reasoningText: "",
     sawText: false,
     aborted: false,
-    toolCards: new Map(),
+    completed: false,
+    toolCards: [],
+    toolCardsById: new Map(),
     thinkingTimer: null,
     renderTimer: 0,
     reasoningTimer: 0,
@@ -130,6 +155,13 @@ export async function sendMessage(rawMessage) {
     stopThinking(ctx);
     finalizeReasoning(ctx);
 
+    // 流结束（或被中断）时还在运行的工具不会再来结果，统一收尾。
+    for (const card of ctx.toolCards) {
+      if (card.classList.contains("is-running")) {
+        settleToolCard(card);
+      }
+    }
+
     if (ctx.current) {
       flushAnswerRender(ctx);
       const hasOutput = Boolean(
@@ -151,6 +183,18 @@ export async function sendMessage(rawMessage) {
     }
 
     setStreaming(false);
+
+    if (state.queued) {
+      const next = state.queued;
+      if (ctx.completed) {
+        clearQueue();
+        // 排队期间输入框里可能已有新草稿，自动发送时不要清掉它。
+        sendMessage(next, { keepDraft: true });
+      } else {
+        // 被停止或出错时不替用户做决定：把排队的消息放回输入框。
+        cancelQueue();
+      }
+    }
   }
 }
 
@@ -226,6 +270,10 @@ function handleEvent(event, ctx) {
       const stick = isNearBottom();
       stopThinking(ctx);
       finalizeReasoning(ctx);
+      // 置空前补上节流里还没渲染的增量，否则工具调用前的最后几个字会丢。
+      if (ctx.current) {
+        flushAnswerRender(ctx);
+      }
       if (ctx.current && !ctx.currentText.trim() && !ctx.reasoningText.trim()) {
         ctx.current.remove();
       }
@@ -236,19 +284,20 @@ function handleEvent(event, ctx) {
       ctx.currentText = "";
       ctx.reasoningText = "";
 
-      const card = createToolCard(event);
-      card.dataset.started = String(performance.now());
-      els.messages.append(card);
-      ctx.toolCards.set(event.id, card);
-      if (stick) {
-        scrollToBottom();
-      }
+      const card = createToolCard(event, { live: true });
+      appendToolCard(card);
+      ctx.toolCards.push(card);
+      ctx.toolCardsById.set(event.id, card);
+      followScroll(stick);
       break;
     }
 
     case "tool_result": {
       const stick = isNearBottom();
       finalizeReasoning(ctx);
+      if (ctx.current) {
+        flushAnswerRender(ctx);
+      }
       if (ctx.current && !ctx.currentText.trim() && !ctx.reasoningText.trim()) {
         ctx.current.remove();
         ctx.current = null;
@@ -256,29 +305,29 @@ function handleEvent(event, ctx) {
       } else if (ctx.current) {
         ctx.current.classList.remove("is-streaming");
       }
-      let card = ctx.toolCards.get(event.id);
+      let card = ctx.toolCardsById.get(event.id);
       if (!card) {
         card = createToolCard({
           id: event.id,
           tool_name: "tool",
           params: {},
-        });
-        els.messages.append(card);
-        ctx.toolCards.set(event.id, card);
+        }, { live: true });
+        appendToolCard(card);
+        ctx.toolCards.push(card);
+        ctx.toolCardsById.set(event.id, card);
       }
       updateToolCard(card, event.content || "");
       ctx.current = null;
       ctx.currentText = "";
       ctx.reasoningText = "";
       beginAssistant(ctx);
-      if (stick) {
-        scrollToBottom();
-      }
+      followScroll(stick);
       break;
     }
 
     case "done": {
       const finalMessage = event.message || {};
+      ctx.completed = true;
       stopThinking(ctx);
       finalizeReasoning(ctx);
       if (!ctx.sawText) {

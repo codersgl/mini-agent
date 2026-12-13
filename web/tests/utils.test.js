@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  clipText,
   escapeHtml,
   formatBytes,
   formatDuration,
@@ -35,4 +36,12 @@ test("escapeHtml", () => {
     "&lt;a href=&quot;x&quot;&gt;&amp;",
   );
   assert.equal(escapeHtml("'"), "&#39;");
+});
+
+test("clipText collapses whitespace and truncates by code points", () => {
+  assert.equal(clipText("  a\n  b\t c ", 10), "a b c");
+  assert.equal(clipText("abcdef", 6), "abcdef");
+  assert.equal(clipText("abcdef", 5), "abcd…");
+  assert.equal(clipText("🙂🙂🙂🙂", 3), "🙂🙂…");
+  assert.equal(clipText(null, 5), "");
 });

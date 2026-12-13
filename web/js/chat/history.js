@@ -1,14 +1,14 @@
 /* 从后端历史恢复对话（工具调用按 tool_call_id 与结果配对）。 */
 
-import { els } from "../core/dom.js";
 import { scrollToBottom } from "../ui/scroll.js";
 import {
   appendAssistantStatic,
+  appendToolCard,
   appendUserMessage,
   clearMessages,
   showWelcome,
 } from "./messages.js";
-import { createToolCard } from "./tools.js";
+import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
 
 export function renderHistory(messages) {
   clearMessages();
@@ -40,16 +40,13 @@ export function renderHistory(messages) {
       }
       for (const call of message.tool_calls || []) {
         const hasResult = toolResults.has(call.id);
-        const card = createToolCard(
-          call,
-          hasResult ? toolResults.get(call.id) : undefined,
-        );
-        if (!hasResult) {
-          card.classList.remove("is-running");
-          card.classList.add("is-missing");
-          card.querySelector(".tool-state").textContent = "未完成";
+        const card = createToolCard(call);
+        if (hasResult) {
+          updateToolCard(card, toolResults.get(call.id));
+        } else {
+          settleToolCard(card, "未完成");
         }
-        els.messages.append(card);
+        appendToolCard(card);
       }
     }
   }
