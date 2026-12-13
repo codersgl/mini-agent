@@ -20,7 +20,7 @@
 | `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage` |
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
-| `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()` 与 `ContextUsage` |
+| `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()`、`TokenUsage` 与 `ContextUsage` |
 | `history.py` | `HistoryStore` 端口、`SessionSummary`、`InMemoryHistoryStore` |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
 | `errors.py` | `MiniAgentError` / `ConfigError` |
@@ -85,8 +85,17 @@ provider 适配器会把 `reasoning_content` 回传给模型（DeepSeek 的要�
 
 ## 上下文用量与压缩
 
-- `Agent.context_usage()` 用 `tokens.py` 的字符级启发式估算，不依赖 tokenizer，
-  只用于展示与判断，不参与计费。
+- `Agent.context_usage()` 优先采用模型每次调用返回的真实用量（`TokenUsage` 的
+  `prompt + completion`，约等于下一轮请求要发送的完整规模），仅在拿不到时退回
+  `tokens.py` 的字符级启发式估算；估算只用于展示与判断，不参与计费。
+- 真实用量与「产生它时的历史长度」绑定，历史一旦变化（新增消息、压缩、重置）
+  即失效并回退到估算，避免显示陈旧数字。
+- 退回估算时会额外计入每次请求都会携带的工具 schema 开销，并让代码 / JSON
+  中的标点符号按更接近真实分词的成本计，减少对代码类对话的严重低估。
+- 上下文窗口总量（`limit`）的解析优先级：显式 `context_window` 配置 >
+  provider `/models` 探测到的真实值 > 内置模型表（`MODEL_CONTEXT_WINDOWS`）>
+  通用默认值。`Settings.context_window_explicit` 标记是否为显式配置；探测在
+  组合根 `bootstrap.build_agent` 完成（core 不发起网络请求）。
 - `Agent.compact(keep_recent=None)` 按用户消息切分轮次，把较早的轮次交给模型
   生成摘要，保留最近若干轮原文；工具调用与结果不会被拆开。
 - 摘要存为 `SummaryMessage`，恢复历史时保留，发给模型时并入 system 消息，

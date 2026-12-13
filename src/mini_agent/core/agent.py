@@ -35,7 +35,12 @@ from .model import (
     TextChunk,
     ToolControlModel,
 )
-from .tokens import ContextUsage, estimate_context_tokens
+from .tokens import (
+    ContextUsage,
+    TokenUsage,
+    estimate_context_tokens,
+    estimate_tokens,
+)
 
 INTERRUPTED_TOOL_RESULT = "工具调用被中断，未产生结果。"
 
@@ -96,6 +101,10 @@ class Agent:
         self._history: list[Context] = [self._system_prompt, *restored]
         self._reasoning_effort = normalize_reasoning_effort(config.reasoning_effort)
         self._apply_reasoning_effort()
+        # 最近一次模型调用报告的真实上下文 tokens，以及它对应的历史长度；
+        # 历史一旦变化（新增消息、压缩、重置）即失效，回退到启发式估算。
+        self._context_tokens: int | None = None
+        self._context_tokens_len: int = -1
 
     @property
     def history(self) -> list[Context]:
@@ -120,14 +129,39 @@ class Agent:
         return normalized
 
     def context_usage(self) -> ContextUsage:
-        """估算当前上下文占用的 tokens。"""
+        """当前上下文占用的 tokens。
+
+        优先采用模型返回的真实 ``usage``（prompt + completion，即下一轮请求
+        大致要发送的规模）；拿不到时退回字符级估算，并把每次请求都会携带的
+        工具 schema 一并计入，避免刚开始对话时严重低估。
+        """
         return ContextUsage(
-            tokens=estimate_context_tokens(self._history),
+            tokens=self._current_context_tokens(),
             limit=self._config.context_window,
         )
 
+    def _current_context_tokens(self) -> int:
+        if (
+            self._context_tokens is not None
+            and self._context_tokens_len == len(self._history)
+        ):
+            return self._context_tokens
+        return estimate_context_tokens(self._history) + self._tool_schema_tokens()
+
+    def _tool_schema_tokens(self) -> int:
+        """估算随每次请求发送的工具定义开销（没有工具时为 0）。"""
+        try:
+            schemas = self.tools.schemas()
+        except Exception:  # noqa: BLE001 - 估算失败不应影响主流程
+            return 0
+        if not schemas:
+            return 0
+        return estimate_tokens(json.dumps(schemas, ensure_ascii=False))
+
     def reset(self) -> None:
         self._history = [self._system_prompt]
+        self._context_tokens = None
+        self._context_tokens_len = -1
 
     def compact(self, keep_recent: int | None = None) -> CompactResult:
         """用模型把较早的对话压缩成摘要，保留最近若干轮原文。
@@ -158,6 +192,8 @@ class Agent:
             SummaryMessage(content=f"{SUMMARY_PREFIX}\n\n{summary}"),
             *recent,
         ]
+        self._context_tokens = None
+        self._context_tokens_len = -1
         after = self.context_usage()
         return CompactResult(
             compacted=True,
@@ -227,8 +263,12 @@ class Agent:
         self._history.append(UserMessage(content=message))
 
         while True:
-            response = yield from self._call_model(streaming=streaming)
+            response, usage = yield from self._call_model(streaming=streaming)
             self._history.append(response)
+            if usage is not None:
+                # prompt + completion 约等于下一步请求要发送的完整上下文规模。
+                self._context_tokens = usage.prompt_tokens + usage.completion_tokens
+                self._context_tokens_len = len(self._history)
             if not response.tool_calls:
                 yield RunFinished(message=response, usage=self.context_usage())
                 return
@@ -259,8 +299,12 @@ class Agent:
 
     def _call_model(
         self, *, streaming: bool
-    ) -> Generator[RunEvent, None, AssistantMessage]:
-        """调用模型；流式实现同时产出增量事件，返回值是完整消息。"""
+    ) -> Generator[RunEvent, None, tuple[AssistantMessage, TokenUsage | None]]:
+        """调用模型；流式实现同时产出增量事件。
+
+        返回值是「完整消息 + 该次调用由 provider 报告的真实用量」，
+        用量缺失时为 None，由 :meth:`context_usage` 退回启发式估算。
+        """
         if streaming and isinstance(self.model, StreamingChatModel):
             response: AssistantMessage | None = None
             for chunk in self.model.stream(self._history):
@@ -274,13 +318,13 @@ class Agent:
                     response = chunk.message
             if response is None:
                 raise RuntimeError("模型流在结束时没有给出完整消息")
-            return response
+            return response, getattr(self.model, "last_usage", None)
 
         message = self.model(self._history)
         if message.content:
             # 非流式模型退化：整段文本作为一个增量事件。
             yield TextDelta(text=message.content)
-        return message
+        return message, getattr(self.model, "last_usage", None)
 
     def _execute(self, request: ToolRequest) -> ToolResponse:
         tool = self.tools.get(request.tool_name)

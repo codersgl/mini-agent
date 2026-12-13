@@ -208,3 +208,115 @@ def test_tools_are_omitted_when_disabled() -> None:
     payload = model.client.chat.completions.payloads[-1]
     assert isinstance(payload["tools"], Omit)
     assert isinstance(payload["tool_choice"], Omit)
+
+
+def _usage(prompt: int, completion: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=prompt + completion,
+    )
+
+
+def test_stream_requests_and_captures_usage() -> None:
+    chunks = [_chunk(content="ok"), SimpleNamespace(choices=[], usage=_usage(200, 10))]
+    model = _model(chunks)
+
+    list(model.stream([]))
+
+    payload = model.client.chat.completions.payloads[-1]
+    assert payload["stream_options"] == {"include_usage": True}
+    assert model.last_usage is not None
+    assert (model.last_usage.prompt_tokens, model.last_usage.completion_tokens) == (
+        200,
+        10,
+    )
+
+
+def test_stream_without_usage_leaves_last_usage_none() -> None:
+    model = _model([_chunk(content="ok")])
+
+    list(model.stream([]))
+
+    assert model.last_usage is None
+
+
+def test_call_captures_usage() -> None:
+    response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content="ok", tool_calls=None, reasoning_content=None
+                )
+            )
+        ],
+        usage=_usage(123, 45),
+    )
+    model = _model([])
+    model.client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=lambda **kwargs: response)
+        )
+    )
+
+    message = model([UserMessage(content="hi")])
+
+    assert message.content == "ok"
+    assert model.last_usage is not None
+    assert model.last_usage.total_tokens == 168
+
+
+def test_extract_context_window_variants() -> None:
+    from mini_agent.providers.openai import _extract_context_window
+
+    assert _extract_context_window({"context_window": 1048576}) == 1048576
+    assert _extract_context_window(SimpleNamespace(context_window=8192)) == 8192
+
+    class WithDump:
+        def model_dump(self):
+            return {"context_window": 200000}
+
+    assert _extract_context_window(WithDump()) == 200000
+    assert _extract_context_window(SimpleNamespace(id="x")) is None
+    assert _extract_context_window({"context_window": 0}) is None
+    assert _extract_context_window(None) is None
+
+
+def test_fetch_context_window_via_retrieve() -> None:
+    model = _model([])
+    model.client = SimpleNamespace(
+        models=SimpleNamespace(
+            retrieve=lambda model_id, **kw: SimpleNamespace(context_window=1048576),
+            list=lambda **kw: SimpleNamespace(data=[]),
+        )
+    )
+
+    assert model.fetch_context_window() == 1048576
+
+
+def test_fetch_context_window_falls_back_to_list() -> None:
+    def boom(*args, **kwargs):
+        raise RuntimeError("retrieve unsupported")
+
+    model = _model([])
+    model.client = SimpleNamespace(
+        models=SimpleNamespace(
+            retrieve=boom,
+            list=lambda **kw: SimpleNamespace(
+                data=[SimpleNamespace(id="other", context_window=1),
+                      SimpleNamespace(id="fake", context_window=65536)]
+            ),
+        )
+    )
+
+    assert model.fetch_context_window() == 65536
+
+
+def test_fetch_context_window_returns_none_when_unavailable() -> None:
+    def boom(*args, **kwargs):
+        raise RuntimeError("nope")
+
+    model = _model([])
+    model.client = SimpleNamespace(models=SimpleNamespace(retrieve=boom, list=boom))
+
+    assert model.fetch_context_window() is None

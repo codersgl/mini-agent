@@ -31,7 +31,7 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `POST /sessions/{id}/messages` | 发送消息，返回回复、完整上下文、`usage` 与 `title` |
 | `POST /sessions/{id}/messages/stream` | SSE 流式输出（回合结束后追加独立的 `title` 事件） |
 | `GET /sessions/{id}/messages` | 读取会话上下文（含 system / summary 消息） |
-| `GET /sessions/{id}/context` | 估算的上下文用量 `{tokens, limit, percent}` |
+| `GET /sessions/{id}/context` | 上下文用量 `{tokens, limit, percent}`（优先模型返回的真实 token 数，缺失时估算） |
 | `GET /sessions/{id}/settings` | 读取 `reasoning_effort` 与 `context_window` |
 | `PATCH /sessions/{id}/settings` | 更新 `reasoning_effort`（`null` 表示模型默认） |
 | `POST /sessions/{id}/compact` | 压缩上下文，返回前后用量与最新消息 |
@@ -48,7 +48,7 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `reasoning` | `text` | 增量思考过程（provider 支持时） |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
-| `done` | `message`、`usage` | 本轮结束，`usage` 为上下文用量 |
+| `done` | `message`、`usage` | 本轮结束，`usage` 为上下文用量（优先真实 token 数） |
 | `title` | `title` | 回合结束后生成的会话标题（仅在有新标题时出现） |
 | `error` | `detail` | 开始推送后出错 |
 

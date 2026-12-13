@@ -42,7 +42,7 @@ from .core.model import (
     TextChunk,
     ToolControlModel,
 )
-from .core.tokens import ContextUsage
+from .core.tokens import ContextUsage, TokenUsage
 from .providers import OpenAICompatibleModel
 from .storage import SqliteHistoryStore
 from .tools import EchoTool, Tool, ToolRegistry, default_registry
@@ -77,6 +77,7 @@ __all__ = [
     "SystemMessage",
     "TextChunk",
     "TextDelta",
+    "TokenUsage",
     "Tool",
     "ToolCallFinished",
     "ToolCallStarted",

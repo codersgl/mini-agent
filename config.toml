@@ -17,8 +17,11 @@ model = "deepseek-flash"
 system_prompt = "You are a helpful assistant."
 # 思考强度：none|minimal|low|medium|high；留空使用模型默认
 # reasoning_effort = "medium"
-# 上下文窗口大小（tokens），用于用量显示与压缩提示
-context_window = 131072
+# 上下文窗口大小（tokens），用于用量显示与压缩提示。
+# 留空则先向 provider /models 探测真实窗口（网关支持时），探测不到再按内置
+# 模型表 / 默认值推断（deepseek-flash / deepseek-v4-pro = 1048576）。
+# 需要时可显式覆盖，例如：context_window = 131072
+# context_window = 131072
 # /compact 压缩时保留的最近对话轮数
 compact_keep_recent = 4
 # 会话自动命名标题的最大字符数

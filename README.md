@@ -14,7 +14,8 @@
   自动新建空会话）。
 - 零构建 Web 前端，支持流式输出、Markdown 渲染、思考过程与工具调用时间线，可随时停止生成。
 - 思考强度可切换（默认 / 关闭 / 低 / 中 / 高 / 最高），并按 provider 映射参数。
-- 实时显示上下文窗口用量（近似 tokens），接近上限时提示，可一键压缩。
+- 实时显示上下文窗口用量：优先采用模型返回的真实 token 数，缺失时退回近似估算；
+  接近上限时提示，可一键压缩。
 - 斜杠命令：`/compact` 压缩上下文、`/context` 查看用量、`/reset` 清空、`/help`。
 
 ## 快速开始
@@ -49,7 +50,10 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
   `AGENTS.md` 追加）。
   - `reasoning_effort`：思考强度，`none|minimal|low|medium|high|xhigh|max`；
     留空使用模型默认。DeepSeek 会自动映射 `thinking` 开关。
-  - `context_window`：上下文窗口大小（tokens），用于用量显示与压缩提示。
+  - `context_window`：上下文窗口大小（tokens），用于用量显示与压缩提示。留空时
+    会先向 provider 的 `/models` 探测该模型的真实窗口（网关支持时，如
+    `deepseek-flash` / `deepseek-v4-pro` 为 `1048576`），探测不到再退回内置模型表
+    或默认值；显式配置始终优先。
   - `compact_keep_recent`：`/compact` 时保留的最近对话轮数。
   - `title_max_chars`：会话自动命名标题的最大字符数（默认 20）。
 - 主循环不设步数上限：模型不再请求工具时结束；CLI 用 `Ctrl+C`、Web 用停止按钮

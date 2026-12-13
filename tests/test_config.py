@@ -208,3 +208,41 @@ def test_env_overrides_reasoning_and_context(
     assert settings.agent.reasoning_effort == "high"
     assert settings.agent.context_window == 4000
     assert settings.agent.compact_keep_recent == 2
+
+
+def test_default_context_window_lookup() -> None:
+    from mini_agent.core.config import (
+        DEFAULT_CONTEXT_WINDOW,
+        default_context_window,
+    )
+
+    assert default_context_window("deepseek-flash") == 1_048_576
+    assert default_context_window("deepseek-v4-pro") == 1_048_576
+    assert default_context_window("unknown-model") == DEFAULT_CONTEXT_WINDOW
+
+
+def test_context_window_derived_from_model_when_omitted(tmp_path: Path) -> None:
+    config = CONFIG.replace(
+        'model = "test-model"', 'model = "deepseek-flash"'
+    ).replace("context_window = 32000\n", "")
+    settings = load_settings(_write_config(tmp_path, config))
+
+    assert settings.agent.context_window == 1_048_576
+
+
+def test_context_window_falls_back_to_default_for_unknown_model(
+    tmp_path: Path,
+) -> None:
+    from mini_agent.core.config import DEFAULT_CONTEXT_WINDOW
+
+    config = CONFIG.replace("context_window = 32000\n", "")
+    settings = load_settings(_write_config(tmp_path, config))
+
+    assert settings.agent.context_window == DEFAULT_CONTEXT_WINDOW
+
+
+def test_context_window_explicit_flag(tmp_path: Path) -> None:
+    assert load_settings(_write_config(tmp_path, CONFIG)).context_window_explicit is True
+
+    omitted = CONFIG.replace("context_window = 32000\n", "")
+    assert load_settings(_write_config(tmp_path, omitted)).context_window_explicit is False

@@ -21,6 +21,7 @@ from ..core.messages import (
     ToolResponse,
 )
 from ..core.model import MessageDone, ModelEvent, ReasoningChunk, TextChunk
+from ..core.tokens import TokenUsage
 from ..tools import ToolRegistry
 
 
@@ -29,6 +30,49 @@ def _parse_args(raw: str) -> dict[str, Any]:
         return json.loads(raw or "{}")
     except json.JSONDecodeError:
         return {"__error__": f"invalid JSON arguments: {raw[:200]}"}
+
+
+def _token_usage(raw: Any) -> TokenUsage | None:
+    """把 SDK 的 ``usage`` 对象转成 :class:`TokenUsage`；缺失时返回 None。"""
+    if raw is None:
+        return None
+    prompt = int(getattr(raw, "prompt_tokens", 0) or 0)
+    completion = int(getattr(raw, "completion_tokens", 0) or 0)
+    total = int(getattr(raw, "total_tokens", 0) or (prompt + completion))
+    if prompt <= 0 and completion <= 0 and total <= 0:
+        return None
+    return TokenUsage(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=total,
+    )
+
+
+def _extract_context_window(info: Any) -> int | None:
+    """从 ``/models`` 返回的模型信息里取出 ``context_window``。
+
+    不同网关字段形态不一：可能是对象属性、``model_dump()`` 或普通 dict。
+    取不到或非法时返回 None。
+    """
+    if info is None:
+        return None
+    value: Any = None
+    if isinstance(info, dict):
+        value = info.get("context_window")
+    else:
+        value = getattr(info, "context_window", None)
+        if value is None:
+            dump = getattr(info, "model_dump", None)
+            if callable(dump):
+                try:
+                    value = dump().get("context_window")
+                except Exception:  # noqa: BLE001 - 探测失败按未知处理
+                    value = None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
 
 
 class OpenAICompatibleModel:
@@ -42,6 +86,8 @@ class OpenAICompatibleModel:
         self.tools = tools or ToolRegistry()
         self.reasoning_effort: str | None = None
         self._tools_enabled = True
+        # 最近一次调用的真实 token 用量；provider 未返回时为 None。
+        self.last_usage: TokenUsage | None = None
         self.client = OpenAI(
             base_url=config.provider.base_url,
             api_key=config.provider.api_key,
@@ -57,8 +103,45 @@ class OpenAICompatibleModel:
         """临时关闭/恢复工具；上下文压缩时只需要纯文本摘要。"""
         self._tools_enabled = enabled
 
+    def fetch_context_window(self) -> int | None:
+        """向 provider 查询当前模型的上下文窗口（tokens）。
+
+        优先 ``models.retrieve``，失败再退回 ``models.list`` 中查找。部分网关
+        的 ``/models`` 不返回窗口信息，或接口不可用时返回 None，交由上层回退。
+        """
+        client = self.client
+        with_options = getattr(client, "with_options", None)
+        if callable(with_options):
+            # 用较短的超时探测元数据，避免网络异常时拖慢启动。
+            try:
+                client = with_options(timeout=10.0, max_retries=0)
+            except Exception:  # noqa: BLE001 - 保持原 client
+                client = self.client
+
+        info: Any = None
+        try:
+            info = client.models.retrieve(self.model_name)
+        except Exception:  # noqa: BLE001 - 尝试 list 兜底
+            info = None
+        if info is None:
+            try:
+                listing = client.models.list()
+            except Exception:  # noqa: BLE001 - 无法探测，交给上层回退
+                return None
+            info = next(
+                (
+                    item
+                    for item in getattr(listing, "data", []) or []
+                    if getattr(item, "id", None) == self.model_name
+                ),
+                None,
+            )
+        return _extract_context_window(info)
+
     def __call__(self, messages: Sequence[Context]) -> AssistantMessage:
+        self.last_usage = None
         resp = self.client.chat.completions.create(**self._payload(messages))
+        self.last_usage = _token_usage(getattr(resp, "usage", None))
 
         msg = resp.choices[0].message
         tool_calls = [
@@ -79,14 +162,22 @@ class OpenAICompatibleModel:
 
     def stream(self, messages: Sequence[Context]) -> Iterator[ModelEvent]:
         """增量输出文本，最后给出带工具调用的完整消息。"""
+        self.last_usage = None
         stream = self.client.chat.completions.create(
-            **self._payload(messages), stream=True
+            **self._payload(messages),
+            stream=True,
+            # OpenAI / DeepSeek 兼容：附带真实 usage，用于准确统计上下文用量。
+            stream_options={"include_usage": True},
         )
         parts: list[str] = []
         reasoning_parts: list[str] = []
         pending: dict[int, dict[str, str]] = {}
 
         for chunk in stream:
+            # usage 通常出现在 choices 为空的最后一个分块上，需先于 choices 判断。
+            usage = _token_usage(getattr(chunk, "usage", None))
+            if usage is not None:
+                self.last_usage = usage
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta

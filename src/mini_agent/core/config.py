@@ -17,6 +17,23 @@ DEFAULT_CONTEXT_WINDOW = 131_072
 DEFAULT_COMPACT_KEEP_RECENT = 4
 DEFAULT_TITLE_MAX_CHARS = 20
 
+# 已知模型的上下文窗口（tokens），用于在未显式配置 ``context_window`` 时
+# 按模型自动推断，避免把过小的默认值当作真实窗口导致用量显示失真。
+MODEL_CONTEXT_WINDOWS: dict[str, int] = {
+    "deepseek-flash": 1_048_576,
+    "deepseek-v4-pro": 1_048_576,
+    "deepseek-chat": 131_072,
+    "deepseek-reasoner": 131_072,
+    "gpt-4o": 128_000,
+    "gpt-4o-mini": 128_000,
+}
+
+
+def default_context_window(model_name: str) -> int:
+    """按模型名推断上下文窗口；未知模型退回 ``DEFAULT_CONTEXT_WINDOW``。"""
+    return MODEL_CONTEXT_WINDOWS.get(model_name, DEFAULT_CONTEXT_WINDOW)
+
+
 # 与 OpenAI 兼容接口的 ``reasoning_effort`` 取值保持一致。
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 _REASONING_ALIASES = {
@@ -76,7 +93,8 @@ class AgentConfig:
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     # 思考强度；None 表示交给模型默认行为。
     reasoning_effort: str | None = None
-    # 上下文窗口大小（tokens），用于用量显示与压缩提示；不是严格分词结果。
+    # 上下文窗口大小（tokens），用于用量显示与压缩提示。未显式配置时由
+    # load_settings 按模型名推断（见 MODEL_CONTEXT_WINDOWS）。
     context_window: int = DEFAULT_CONTEXT_WINDOW
     # 压缩上下文时保留的最近对话轮数。
     compact_keep_recent: int = DEFAULT_COMPACT_KEEP_RECENT
@@ -88,6 +106,9 @@ class AgentConfig:
 class Settings:
     model: ModelConfig = field(default_factory=ModelConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
+    # ``context_window`` 是否由用户显式指定。为 False 时允许组合根向 provider
+    # 探测模型的真实窗口（见 bootstrap.build_agent）。
+    context_window_explicit: bool = False
 
 
 def resolve_config_paths(path: str | Path | None = None) -> list[Path]:
@@ -176,6 +197,10 @@ def load_settings(path: str | Path | None = None) -> Settings:
     )
     provider = _resolve_provider(provider_name, providers_raw)
 
+    model_name = os.getenv("MINI_AGENT_MODEL") or agent_raw.get(
+        "model", "deepseek-chat"
+    )
+
     # 启动目录下的 AGENTS.md 作为项目级指令，追加到配置的基础系统提示词之后。
     system_prompt = os.getenv("MINI_AGENT_SYSTEM_PROMPT") or agent_raw.get(
         "system_prompt", DEFAULT_SYSTEM_PROMPT
@@ -187,10 +212,16 @@ def load_settings(path: str | Path | None = None) -> Settings:
         os.getenv("MINI_AGENT_REASONING_EFFORT")
         or agent_raw.get("reasoning_effort")
     )
-    context_window = _positive_int(
-        os.getenv("MINI_AGENT_CONTEXT_WINDOW")
-        or agent_raw.get("context_window", DEFAULT_CONTEXT_WINDOW),
-        "context_window",
+    # 显式配置（环境变量或配置文件）优先；未配置时按模型名推断真实窗口，
+    # 而不是用固定的默认值，避免 deepseek-flash 这类大窗口模型显示失真。
+    context_window_raw = os.getenv("MINI_AGENT_CONTEXT_WINDOW") or agent_raw.get(
+        "context_window"
+    )
+    context_window_explicit = context_window_raw is not None
+    context_window = (
+        default_context_window(model_name)
+        if context_window_raw is None
+        else _positive_int(context_window_raw, "context_window")
     )
     compact_keep_recent = _positive_int(
         os.getenv("MINI_AGENT_COMPACT_KEEP_RECENT")
@@ -205,8 +236,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
 
     return Settings(
         model=ModelConfig(
-            model_name=os.getenv("MINI_AGENT_MODEL")
-            or agent_raw.get("model", "deepseek-chat"),
+            model_name=model_name,
             provider=provider,
         ),
         agent=AgentConfig(
@@ -216,4 +246,5 @@ def load_settings(path: str | Path | None = None) -> Settings:
             compact_keep_recent=compact_keep_recent,
             title_max_chars=title_max_chars,
         ),
+        context_window_explicit=context_window_explicit,
     )

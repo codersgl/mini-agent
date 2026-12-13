@@ -1,7 +1,8 @@
 """上下文用量估算：不依赖分词库的近似实现。
 
 真实 token 数取决于具体模型的 tokenizer；这里用字符级启发式给出稳定、
-可解释的估算值，用于展示用量与判断是否需要压缩，不参与计费。
+可解释的估算值，作为拿不到 provider 实际用量时的兜底。展示用量时
+``Agent`` 会优先采用模型返回的真实 token 数（见 ``TokenUsage``）。
 """
 
 from __future__ import annotations
@@ -18,7 +19,14 @@ _MESSAGE_OVERHEAD = 4
 
 
 def _char_cost(character: str) -> float:
-    """CJK 与全角符号大致 1 token/字，其余按 1 token/4 字符估算。"""
+    """单字符的 token 估算成本。
+
+    - CJK / 全角字符大致 1 token/字；
+    - ASCII 字母、数字与空格约 1 token/4 字符；
+    - ASCII 标点与符号（代码、JSON 里很密集）约占 0.5 token/字，
+      更接近真实分词，避免低估代码/JSON；
+    - 换行、制表符按 0.5 计。
+    """
     code = ord(character)
     if (
         0x3040 <= code <= 0x30FF  # 日文假名
@@ -29,7 +37,12 @@ def _char_cost(character: str) -> float:
         or 0xFF00 <= code <= 0xFFEF  # 全角符号
     ):
         return 1.0
-    return 0.25
+    if character in "\n\r\t":
+        return 0.5
+    if character.isascii() and (character.isalnum() or character == " "):
+        return 0.25
+    # ASCII 标点/符号，以及少量非 ASCII 符号（如 emoji 之外的重音字母）。
+    return 0.5
 
 
 def estimate_tokens(text: str | None) -> int:
@@ -59,6 +72,15 @@ def _message_tokens(message: Context) -> int:
 def estimate_context_tokens(messages: Sequence[Context]) -> int:
     """估算整段上下文的 token 数。"""
     return sum(_message_tokens(message) for message in messages)
+
+
+@dataclass(kw_only=True)
+class TokenUsage:
+    """provider 返回的一次调用真实用量（OpenAI 兼容 ``usage`` 字段）。"""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
 
 
 @dataclass(kw_only=True)

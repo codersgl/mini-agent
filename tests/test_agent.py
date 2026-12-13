@@ -216,3 +216,68 @@ def test_suggest_title_uses_config_max_chars_by_default() -> None:
     )
 
     assert agent.suggest_title() == "一二三四五"
+
+
+class _UsageModel:
+    """一次性调用，报告固定的 provider 用量。"""
+
+    def __init__(self, response, usage):
+        self.response = response
+        self.usage = usage
+        self.last_usage = None
+
+    def __call__(self, messages):
+        self.last_usage = self.usage
+        return self.response
+
+
+def test_context_usage_prefers_provider_reported_tokens() -> None:
+    from mini_agent import TokenUsage
+
+    usage = TokenUsage(prompt_tokens=5000, completion_tokens=120, total_tokens=5120)
+    agent = Agent(
+        model=_UsageModel(AssistantMessage(content="ok"), usage),
+        tools=default_registry(),
+        config=AgentConfig(system_prompt="test", context_window=100000),
+    )
+
+    agent.run("hello")
+
+    # prompt + completion 反映下一轮请求的完整规模，而不是字符估算。
+    assert agent.context_usage().tokens == 5120
+
+
+def test_context_usage_falls_back_after_history_changes() -> None:
+    from mini_agent import TokenUsage
+
+    usage = TokenUsage(prompt_tokens=5000, completion_tokens=120, total_tokens=5120)
+    agent = Agent(
+        model=_UsageModel(AssistantMessage(content="ok"), usage),
+        tools=default_registry(),
+        config=AgentConfig(system_prompt="test", context_window=100000),
+    )
+    agent.run("hello")
+    assert agent.context_usage().tokens == 5120
+
+    # 重置后真实用量应失效，回退到估算，且不再等于旧的 5120。
+    agent.reset()
+    assert agent.context_usage().tokens != 5120
+
+
+def test_heuristic_fallback_counts_tool_schema_overhead() -> None:
+    from mini_agent.tools import ToolRegistry
+
+    def build(tools):
+        return Agent(
+            model=_UsageModel(AssistantMessage(content="ok"), None),
+            tools=tools,
+            config=AgentConfig(system_prompt="test", context_window=100000),
+        )
+
+    with_tools = build(default_registry())
+    with_tools.run("hello")
+    without_tools = build(ToolRegistry())
+    without_tools.run("hello")
+
+    # 每次请求都会携带工具 schema，估算应把它计入，明显高于无工具时。
+    assert with_tools.context_usage().tokens > without_tools.context_usage().tokens
