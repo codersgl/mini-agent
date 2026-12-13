@@ -20,6 +20,8 @@ TestClient = pytest.importorskip(
 
 from mini_agent.interfaces.web import SessionManager, create_app
 
+WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+
 
 class EchoModel:
     """把最后一条 user 消息回显，便于验证会话隔离。"""
@@ -205,3 +207,23 @@ def test_stream_endpoint_reports_error_event(make_client) -> None:
     events = _parse_sse(response.text)
     assert events[-1]["type"] == "error"
     assert "最大步数" in events[-1]["detail"]
+
+
+def test_serves_static_frontend(tmp_path: Path) -> None:
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        factory=_factory(EchoModel()),
+    )
+    client = TestClient(create_app(manager, static_dir=WEB_DIR))
+
+    index = client.get("/")
+    assert index.status_code == 200
+    assert index.headers["content-type"].startswith("text/html")
+    assert 'id="messages"' in index.text
+
+    script = client.get("/app.js")
+    assert script.status_code == 200
+    assert "javascript" in script.headers["content-type"]
+
+    # 静态挂载不能遮住 API 路由。
+    assert client.post("/sessions").status_code == 201

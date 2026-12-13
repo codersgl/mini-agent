@@ -1,0 +1,15 @@
+# interfaces 接口层
+
+入口适配层，只负责 I/O 与协议转换，不含领域逻辑。
+
+| 路径 | 职责 |
+| --- | --- |
+| `cli.py` | `mini-agent` 命令：单轮提问或 REPL，`/reset` 清空上下文 |
+| `web/` | FastAPI + SSE 后端与内置前端，见 [web/README](web/README.md) |
+
+约定：
+
+- 通过 `bootstrap.build_agent()` 构造 `Agent`。
+- 历史持久化在 `run` 之外用 `HistoryStore` 完成。
+- 只在接口层使用 `print` / `input` / HTTP 等 I/O。
+- 新增入口不要修改 `core/`；桌面壳放在仓库根目录 `desktop/`，复用同一后端。

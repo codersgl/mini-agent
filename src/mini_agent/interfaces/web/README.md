@@ -1,0 +1,70 @@
+# Web 接口
+
+FastAPI 适配层：HTTP / SSE → `SessionManager` → `Agent`。默认只监听 `127.0.0.1`。
+
+## 文件
+
+| 文件 | 职责 |
+| --- | --- |
+| `app.py` | `create_app()`：路由、SSE、静态前端挂载 |
+| `sessions.py` | `SessionManager`：`session_id` → `Agent` + 锁 |
+| `__main__.py` | `mini-agent-web` 启动入口 |
+
+## 启动
+
+```bash
+uv sync --extra web
+uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
+```
+
+启动后访问 <http://127.0.0.1:8000>。
+
+## 端点
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /sessions` | 创建会话，返回 `session_id`（首次发消息时才构造 Agent） |
+| `POST /sessions/{id}/messages` | 发送消息，返回回复与完整上下文 |
+| `POST /sessions/{id}/messages/stream` | SSE 流式输出 |
+| `GET /sessions/{id}/messages` | 读取会话上下文（含 system 消息） |
+| `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
+
+## SSE 事件
+
+每条事件的 `data` 是一个 JSON 对象：
+
+| `type` | 字段 | 说明 |
+| --- | --- | --- |
+| `text` | `text` | 增量文本 |
+| `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
+| `tool_result` | `id`、`content` | 工具执行结果 |
+| `done` | `message` | 本轮结束 |
+| `error` | `detail` | 开始推送后出错 |
+
+## 会话模型
+
+- 每个 `session_id` 惰性创建一个 `Agent`，首次访问时从 `HistoryStore` 恢复历史。
+- 同一会话的请求用 `threading.Lock` 串行化，避免历史交错；会话表缓存在进程内，
+  因此保持 **单 worker**（`uvicorn` 默认值）。
+- 每个成功回合后 `manager.save()` 覆盖写入 `SqliteHistoryStore`（默认
+  `sessions.db`）。
+- `reset` 清空上下文但保留当前 system prompt。
+- 端点是同步函数，由 Starlette 放入线程池执行，不会阻塞事件循环。
+- 请求体只接受消息文本；API key 只从服务端环境变量或配置读取。
+
+## 前端
+
+`create_app(static_dir=Path("web"))` 在目录存在时把仓库根目录的 `web/` 挂到 `/`，
+与 API 共用端口。前端为零构建原生 HTML/CSS/JS，见
+[web/README](../../../../web/README.md)。
+
+## 测试
+
+`tests/test_web.py` 通过注入 `SessionManager` 与假模型工厂避免真实请求；缺少
+`web` extra 时用 `importorskip` 自动跳过。
+
+## 安全
+
+默认只监听回环地址。若要暴露到局域网或公网，请先收紧 `default_registry()`
+（例如只保留 `echo` 与指定 root 的文件工具），并加上鉴权；当前工具集包含
+`bash`。

@@ -1,0 +1,80 @@
+# core 核心层
+
+`core/` 是 mini-agent 的领域层：消息、配置、事件、错误、模型/存储端口，以及
+`Agent` 主循环。不依赖第三方包，不做 I/O。
+
+## 硬性约束
+
+- 只 import 标准库与 `core` 内部模块，禁止第三方依赖。
+- 禁止 `print` / `input` / 日志输出；I/O 属于接口层。
+- 禁止模块级可变状态与 import 期的网络、文件副作用。
+- 公开数据结构用 `@dataclass(kw_only=True)`；文件以
+  `from __future__ import annotations` 开头。
+- 可预期错误统一继承 `errors.MiniAgentError`。
+
+## 模块
+
+| 文件 | 职责 |
+| --- | --- |
+| `agent.py` | `Agent`：`run` / `run_stream` / `reset` |
+| `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse` |
+| `model.py` | `ChatModel` / `StreamingChatModel` 端口、`TextChunk` / `MessageDone` |
+| `events.py` | `TextDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
+| `history.py` | `HistoryStore` 端口 + `InMemoryHistoryStore` |
+| `config.py` | TOML 加载、合并与环境变量覆盖 |
+| `errors.py` | `MiniAgentError` / `ConfigError` / `MaxStepsExceeded` |
+
+## 端口
+
+- `ChatModel.__call__(messages) -> AssistantMessage`：Agent 依赖的最小模型接口。
+- `StreamingChatModel.stream(messages) -> Iterator[ModelEvent]`：可选流式接口；
+  `Agent.run_stream` 检测到实现时优先使用。
+- `HistoryStore.load(session_id)` / `save(session_id, history)`：覆盖式历史存储。
+  核心只定义端口，内存实现也在本层。
+
+## 主循环语义
+
+`run(message)`：
+
+1. 追加 `UserMessage`。
+2. 最多循环 `max_step` 次：调用模型，追加 `AssistantMessage`。
+3. 没有 `tool_calls` 时返回该消息。
+4. 有 `tool_calls` 时逐个执行并追加 `ToolResponse`，进入下一轮。
+5. 超过 `max_step` 抛 `MaxStepsExceeded`。
+
+`run_stream(message)` 与 `run` 语义一致，额外产出运行时事件；模型未实现 `stream`
+时退化为一次性调用，整段文本作为一个 `text` 事件，事件序列保持一致。
+
+工具执行（`_execute`）不会向调用方抛错：
+
+- 未知工具 → 回传 `Unknown tool: <name>`。
+- 工具异常 → 回传 `Tool '<name>' failed: <exc>`。
+- 无论成功失败，都写入 `ToolResponse` 并继续循环。
+
+## 历史与恢复
+
+- 构造 `Agent` 时丢弃历史中的旧 `system` 消息，以当前配置的 `system_prompt` 为准。
+- `Agent.history` 返回列表快照（消息对象仍共享）；修改返回的列表不影响内部。
+- `reset()` 只保留当前 `system` 消息。
+
+## 事件
+
+| `type` | 字段 | 说明 |
+| --- | --- | --- |
+| `text` | `text` | 增量文本，拼接后即完整回复 |
+| `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
+| `tool_result` | `id`、`content` | 工具执行结果 |
+| `done` | `message` | 一轮结束，携带完整 assistant 消息 |
+
+`RunEvent.to_dict()` 可直接 JSON 化。Web 层额外定义了 `error` 事件，不属于核心事件。
+
+## 消息序列化
+
+`Context.to_dict()` / `Context.from_dict()` 是与框架无关的序列化：assistant 额外
+带 `tool_calls`，tool 额外带 `tool_call_id`，未知 `type` 抛 `ValueError`。
+`SqliteHistoryStore` 即按此 JSON 落盘。
+
+## 测试
+
+`tests/test_agent.py`、`test_model.py`、`test_stream.py`、`test_config.py`、
+`test_history.py` 覆盖主循环、端口、事件与配置；用假模型即可，不联网。
