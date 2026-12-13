@@ -1,35 +1,57 @@
 /* 连接状态与生成状态的界面反馈。 */
 
-import { STREAMING_PLACEHOLDER } from "../core/config.js";
+import { STREAMING_PLACEHOLDER, READONLY_PLACEHOLDER } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
+import { computeViewState } from "../core/viewState.js";
 
 const IDLE_PLACEHOLDER = els.input.placeholder;
 
-export function setStreaming(value) {
-  // 停止按钮即将隐藏，先记住焦点是否在它上面，结束后还给输入框。
-  const focusWasOnStop = !value && document.activeElement === els.stop;
-  // 发送按钮即将隐藏：鼠标点击发送后，把焦点交给输入框。
-  const focusWasOnSend = value && document.activeElement === els.send;
+/* 开始为某个会话生成：记录全局单流状态并刷新输入区。 */
+export function beginStreaming(sessionId) {
+  state.streamSessionId = sessionId;
+  state.streaming = true;
+  state.streamStartedAt = performance.now();
+  refreshStreamingUi();
+}
 
-  state.streaming = value;
-  if (value) {
-    state.streamStartedAt = performance.now();
-  }
-  els.send.hidden = value;
-  els.stop.hidden = !value;
-  els.newChat.disabled = value;
-  els.reasoning.disabled = value;
-  els.compactChat.disabled = value;
-  els.input.placeholder = value ? STREAMING_PLACEHOLDER : IDLE_PLACEHOLDER;
-  document.body.classList.toggle("is-streaming", value);
-  // 流式增量会高频改动 text 节点；期间关闭 live 播报，结束时再一次性播报。
-  els.messages.setAttribute("aria-live", value ? "off" : "polite");
+/* 生成结束：清除全局单流状态并刷新输入区。 */
+export function endStreaming() {
+  state.streamSessionId = null;
+  state.streaming = false;
+  state.abortController = null;
+  refreshStreamingUi();
+}
 
-  if (focusWasOnStop) {
-    els.input.focus();
-  }
-  if (focusWasOnSend) {
+/* 根据当前状态与正在查看的会话刷新输入区、停止按钮与占位文案。 */
+export function refreshStreamingUi() {
+  const view = computeViewState({
+    streaming: state.streaming,
+    streamSessionId: state.streamSessionId,
+    activeSessionId: state.sessionId,
+  });
+
+  const sendHadFocus = document.activeElement === els.send;
+  const stopHadFocus = document.activeElement === els.stop;
+
+  els.send.hidden = view.showStop;
+  els.stop.hidden = !view.showStop;
+  els.send.disabled = view.disableComposer;
+  els.input.disabled = view.disableComposer;
+  els.newChat.disabled = view.disableManagement;
+  els.reasoning.disabled = view.disableManagement;
+  els.compactChat.disabled = view.disableManagement;
+  els.input.placeholder = view.viewingStream
+    ? STREAMING_PLACEHOLDER
+    : view.readOnly
+      ? READONLY_PLACEHOLDER
+      : IDLE_PLACEHOLDER;
+  // 仅当正在查看生成中的会话时才关闭 live 播报。
+  document.body.classList.toggle("is-viewing-stream", view.viewingStream);
+  els.messages.setAttribute("aria-live", view.viewingStream ? "off" : "polite");
+
+  // 按钮因状态切换而隐藏时，别让焦点掉到 <body>。
+  if ((sendHadFocus && els.send.hidden) || (stopHadFocus && els.stop.hidden)) {
     els.input.focus();
   }
 }

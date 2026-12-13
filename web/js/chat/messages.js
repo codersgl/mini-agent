@@ -1,4 +1,9 @@
-/* 消息气泡的 DOM 构建，以及流式文本/思考过程的增量更新。 */
+/* 消息气泡的 DOM 构建，以及流式文本/思考过程的增量更新。
+ *
+ * 所有构建函数都支持传入目标容器（某个会话的 `.session-view`）。流式渲染时用
+ * `ctx.view`，历史/普通渲染时用当前显示的会话容器，从而让后台生成的会话把 DOM
+ * 写进它自己的容器，不影响正在查看的别的会话。
+ */
 
 import { ASSISTANT_AVATAR, QUICK_PROMPTS } from "../core/config.js";
 import { els } from "../core/dom.js";
@@ -6,8 +11,14 @@ import { escapeHtml, formatDuration } from "../core/utils.js";
 import { followScroll, isNearBottom, scrollToBottom } from "../ui/scroll.js";
 import { setChatTitle, titleIsDefault } from "../ui/title.js";
 import { renderMarkdown } from "./markdown.js";
+import { currentView } from "./views.js";
 
-export function appendUserMessage(content) {
+/* 目标容器：显式传入 > 当前显示的会话容器 > #messages（兜底）。 */
+function resolveTarget(container) {
+  return container ?? currentView() ?? els.messages;
+}
+
+export function appendUserMessage(content, container) {
   // 第一条用户消息同时成为对话标题。
   if (titleIsDefault()) {
     setChatTitle(content);
@@ -21,10 +32,10 @@ export function appendUserMessage(content) {
   bubble.textContent = content;
 
   article.append(bubble);
-  els.messages.append(article);
+  resolveTarget(container).append(article);
 }
 
-export function createAssistantMessage() {
+export function createAssistantMessage(container) {
   const article = document.createElement("article");
   article.className = "message assistant is-streaming";
   article.innerHTML = `
@@ -43,7 +54,7 @@ export function createAssistantMessage() {
         <span class="thinking" aria-label="正在思考"><i></i><i></i><i></i><span class="thinking-label">思考中</span></span>
       </div>
     </div>`;
-  els.messages.append(article);
+  resolveTarget(container).append(article);
   return article;
 }
 
@@ -51,7 +62,7 @@ export function beginAssistant(ctx) {
   stopThinking(ctx);
   cancelAnswerRender(ctx);
   cancelReasoningRender(ctx);
-  ctx.current = createAssistantMessage();
+  ctx.current = createAssistantMessage(ctx.view);
   ctx.currentText = "";
   ctx.reasoningText = "";
   ctx.lastAnswerRender = 0;
@@ -83,7 +94,8 @@ export function appendText(ctx, text) {
     return;
   }
 
-  const stick = isNearBottom();
+  const visible = ctx.view === currentView();
+  const stick = visible && isNearBottom();
   if (!ctx.current) {
     beginAssistant(ctx);
   }
@@ -94,7 +106,9 @@ export function appendText(ctx, text) {
   ctx.sawText = true;
   scheduleAnswerRender(ctx);
 
-  followScroll(stick);
+  if (visible) {
+    followScroll(stick);
+  }
 }
 
 export function appendReasoning(ctx, text) {
@@ -102,7 +116,8 @@ export function appendReasoning(ctx, text) {
     return;
   }
 
-  const stick = isNearBottom();
+  const visible = ctx.view === currentView();
+  const stick = visible && isNearBottom();
   if (!ctx.current) {
     beginAssistant(ctx);
   }
@@ -121,7 +136,9 @@ export function appendReasoning(ctx, text) {
   panel.querySelector(".reasoning-state").textContent = "思考中";
   scheduleReasoningRender(ctx);
 
-  followScroll(stick);
+  if (visible) {
+    followScroll(stick);
+  }
 }
 
 export function finalizeReasoning(ctx, { collapse = false } = {}) {
@@ -236,8 +253,8 @@ export function appendStoppedNote(ctx) {
   answer.append(note);
 }
 
-export function appendAssistantStatic(content, reasoning = "") {
-  const article = createAssistantMessage();
+export function appendAssistantStatic(content, reasoning = "", container) {
+  const article = createAssistantMessage(container);
   article.classList.remove("is-streaming");
   article.querySelector(".answer").innerHTML = renderMarkdown(content);
 
@@ -252,22 +269,22 @@ export function appendAssistantStatic(content, reasoning = "") {
 }
 
 /* 压缩后的历史分隔标记，避免恢复会话时看起来像凭空少了内容。 */
-export function appendContextMarker(text = "此前对话已压缩为摘要") {
+export function appendContextMarker(text = "此前对话已压缩为摘要", container) {
   const marker = document.createElement("div");
   marker.className = "context-marker";
   marker.textContent = text;
-  els.messages.append(marker);
+  resolveTarget(container).append(marker);
 }
 
-export function appendAssistantNotice(text) {
-  const article = createAssistantMessage();
+export function appendAssistantNotice(text, container) {
+  const article = createAssistantMessage(container);
   article.classList.remove("is-streaming");
   article.querySelector(".answer").innerHTML = `<p class="notice">${escapeHtml(
     text,
   )}</p>`;
 }
 
-export function appendErrorBlock(detail) {
+export function appendErrorBlock(detail, container) {
   const article = document.createElement("article");
   article.className = "message assistant error";
   article.innerHTML = `
@@ -277,30 +294,36 @@ export function appendErrorBlock(detail) {
       <div class="error-detail"></div>
     </div>`;
   article.querySelector(".error-detail").textContent = detail || "未知错误";
-  els.messages.append(article);
-  scrollToBottom();
+  const target = resolveTarget(container);
+  target.append(article);
+  if (target === currentView()) {
+    scrollToBottom();
+  }
 }
 
 /* 连续的工具调用归到同一条时间线里：相邻的卡片共用一个容器。 */
-export function appendToolCard(card) {
-  let run = els.messages.lastElementChild;
+export function appendToolCard(card, container) {
+  const target = resolveTarget(container);
+  let run = target.lastElementChild;
   if (!run || !run.classList.contains("tool-run")) {
     run = document.createElement("div");
     run.className = "tool-run";
-    els.messages.append(run);
+    target.append(run);
   }
   run.append(card);
 }
 
-export function clearMessages({ welcome = false } = {}) {
-  els.messages.replaceChildren();
+export function clearMessages({ welcome = false, container } = {}) {
+  const target = resolveTarget(container);
+  target.replaceChildren();
   setChatTitle("");
   if (welcome) {
-    showWelcome();
+    showWelcome(target);
   }
 }
 
-export function showWelcome() {
+export function showWelcome(container) {
+  const target = resolveTarget(container);
   const fragment = els.welcomeTemplate.content.cloneNode(true);
   const grid = fragment.querySelector(".welcome-grid");
   if (grid) {
@@ -308,7 +331,7 @@ export function showWelcome() {
       grid.append(createWelcomeCard(prompt));
     }
   }
-  els.messages.append(fragment);
+  target.append(fragment);
 }
 
 function createWelcomeCard(prompt) {

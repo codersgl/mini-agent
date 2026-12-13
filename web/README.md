@@ -34,9 +34,10 @@ web/
     │   ├── config.js   # 存储键、思考强度选项、欢迎页示例、头像 SVG
     │   ├── dom.js      # 页面节点集中查询
     │   ├── slash.js    # 斜杠命令定义与纯解析函数
-    │   ├── state.js    # sessionId / streaming / queued / AbortController
+    │   ├── state.js    # sessionId / streaming / streamSessionId / queued / AbortController
     │   ├── storage.js  # localStorage 安全读写
-    │   └── utils.js    # 时间、字节、token、JSON、HTML 转义、文本截断
+    │   ├── utils.js    # 时间、字节、token、JSON、HTML 转义、文本截断
+    │   └── viewState.js# 生成中切换会话时的视图/输入区状态推导（纯函数）
     ├── chat/           # 对话业务
     │   ├── commands.js # 斜杠命令执行（压缩、用量、重置、帮助）
     │   ├── history.js  # 历史消息恢复与工具结果配对
@@ -44,7 +45,8 @@ web/
     │   ├── messages.js # 消息 DOM 与流式增量更新
     │   ├── session.js  # 会话创建、恢复、切换、重置与侧栏历史列表
     │   ├── stream.js   # 发送消息、SSE 分发与中断
-    │   └── tools.js    # 工具调用卡片
+    │   ├── tools.js    # 工具调用卡片
+    │   └── views.js    # 每个会话各自的消息容器（切换会话只换容器、保留后台生成 DOM）
     └── ui/             # 通用界面交互
         ├── clipboard.js
         ├── composer.js
@@ -76,6 +78,10 @@ web/
 - 生成过程中按回车会把消息排队（显示在输入框上方，可取消），本轮正常结束后
   自动发送（不清掉等待期间输入的草稿）；被停止或出错时不自动发送，而是把
   消息放回输入框。连续排队会合并成一条。
+- 生成过程中仍可点击侧栏切换到其它会话查看：后台生成不中断、结果写回它自己的
+  容器，切回生成中的会话即可看到完整内容。查看其它会话时输入框为只读（暂不能
+  发送，避免跨会话并行），切回生成中的会话后可停止或继续排队。侧栏会给正在
+  生成的会话标题加一个脉冲小圆点。
 - 向上滚动离开底部后出现「跳到最新」按钮；追加内容时只在原本贴底的情况下
   自动跟随。
 - 流式期间暂停 `aria-live` 播报，结束后通过隐藏的 live region 一次性补发最终

@@ -5,31 +5,36 @@ import { STORAGE_KEYS } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { readStorage, removeStorage, writeStorage } from "../core/storage.js";
-import { focusInput } from "../ui/composer.js";
-import { refreshContextUsage } from "../ui/context.js";
-import { syncReasoning } from "../ui/reasoning.js";
+import { focusInput, restoreDraft, saveDraft } from "../ui/composer.js";
+import { refreshContextUsage, showContextFor } from "../ui/context.js";
+import { refundQueueToSession } from "../ui/queue.js";
+import { showStoredReasoning, syncReasoning } from "../ui/reasoning.js";
 import { closeSidebar } from "../ui/sidebar.js";
 import {
   markConnectionError,
+  refreshStreamingUi,
   setStatus,
 } from "../ui/status.js";
 import { setChatTitle } from "../ui/title.js";
 import { toast } from "../ui/toast.js";
 import { renderHistory } from "./history.js";
 import { appendErrorBlock, clearMessages } from "./messages.js";
+import { removeView, showView } from "./views.js";
 
 export async function bootstrapSession() {
   const stored = readStorage(STORAGE_KEYS.session);
   if (stored) {
     state.sessionId = stored;
     setSessionLabel(stored);
+    showView(stored);
+    refreshStreamingUi();
     setStatus("connecting", "恢复会话");
 
     try {
       const response = await api(`/sessions/${encodeURIComponent(stored)}/messages`);
       renderHistory(await response.json());
       await syncReasoning();
-      await refreshContextUsage();
+      await refreshContextUsage(stored);
       await applyServerTitle(stored);
       setStatus("online", "本地接口在线");
     } catch (error) {
@@ -58,7 +63,10 @@ export async function createNewSession({ greeting = true } = {}) {
   state.sessionId = data.session_id;
   writeStorage(STORAGE_KEYS.session, state.sessionId);
   setSessionLabel(state.sessionId);
+  showView(state.sessionId);
+  refreshStreamingUi();
   clearMessages({ welcome: true });
+  restoreDraft(state.sessionId);
   setStatus("online", "本地接口在线");
 
   await syncReasoning();
@@ -78,6 +86,7 @@ export async function newChat() {
 
   closeSidebar();
   try {
+    saveDraft(state.sessionId);
     await createNewSession();
   } catch (error) {
     markConnectionError(error);
@@ -85,31 +94,64 @@ export async function newChat() {
   }
 }
 
-/* 切换到某个历史会话：加载其历史、设置与用量，并更新标题。 */
+/* 切换到某个历史会话。
+ *
+ * 生成期间也允许切换：后台的生成流绑定在它自己的会话与容器上，切走不会中断，
+ * 切回可直接看到最新内容。查看正在生成的会话时输入框可用（可排队），查看其它
+ * 会话时进入只读。
+ */
 export async function openSession(sessionId) {
-  if (!sessionId) {
+  if (!sessionId || sessionId === state.sessionId) {
     return;
   }
   closeSidebar();
-  if (sessionId === state.sessionId || state.streaming) {
-    return;
-  }
+
+  const previous = state.sessionId;
+  saveDraft(previous);
+  // 离开时把该会话排队的消息退回它的草稿，避免发到别的会话。
+  refundQueueToSession(previous);
 
   state.sessionId = sessionId;
   writeStorage(STORAGE_KEYS.session, sessionId);
   setSessionLabel(sessionId);
-  setStatus("connecting", "加载会话");
+  const view = showView(sessionId);
+  refreshStreamingUi();
 
+  const streamingHere = state.streamSessionId === sessionId;
+  if (streamingHere) {
+    // 正在生成：直接显示它现有的 DOM，不重新拉取历史（避免清掉进行中的内容）。
+    // 先用视图里的首条用户消息回退标题，随后若有服务端标题再覆盖。
+    const firstUser = view.querySelector(".message.user .bubble");
+    setChatTitle(firstUser ? firstUser.textContent : "");
+    restoreDraft(sessionId);
+    showStoredReasoning();
+    showContextFor(sessionId);
+    await applyServerTitle(sessionId);
+    setStatus("online", "本地接口在线");
+    focusInput();
+    await refreshSessionList();
+    return;
+  }
+
+  setStatus("connecting", "加载会话");
   try {
     const response = await api(
       `/sessions/${encodeURIComponent(sessionId)}/messages`,
     );
-    renderHistory(await response.json());
+    const messages = await response.json();
+    // 加载期间可能又切到了别的会话：以最新选择为准，不要覆盖。
+    if (state.sessionId !== sessionId) {
+      return;
+    }
+    renderHistory(messages);
+    restoreDraft(sessionId);
     await syncReasoning();
-    await refreshContextUsage();
+    await refreshContextUsage(sessionId);
     await applyServerTitle(sessionId);
-    setStatus("online", "本地接口在线");
-    focusInput();
+    if (state.sessionId === sessionId) {
+      setStatus("online", "本地接口在线");
+      focusInput();
+    }
   } catch (error) {
     markConnectionError(error);
     toast(`无法加载会话：${error.message}`, "error");
@@ -166,7 +208,8 @@ export async function applyServerTitle(sessionId) {
   try {
     const response = await api(`/sessions/${encodeURIComponent(sessionId)}`);
     const data = await response.json();
-    if (data && data.title) {
+    // 仅在仍停留在该会话时更新顶栏，避免异步返回时覆盖别的会话标题。
+    if (data && data.title && sessionId === state.sessionId) {
       applyTitle(data.title);
     }
   } catch (error) {
@@ -212,12 +255,16 @@ function renderSessionList(sessions) {
 /* 单个会话行：标题按钮 + 「更多」操作菜单（重命名 / 重新生成 / 删除）。 */
 function buildSessionRow(item) {
   const isActive = item.session_id === state.sessionId;
+  const isGenerating = item.session_id === state.streamSessionId;
 
   const row = document.createElement("div");
   row.className = "session-row-item";
   row.dataset.sessionId = item.session_id;
   if (isActive) {
     row.classList.add("active");
+  }
+  if (isGenerating) {
+    row.classList.add("is-generating");
   }
 
   const button = document.createElement("button");
@@ -449,6 +496,8 @@ export async function deleteSession(sessionId) {
     return;
   }
 
+  removeView(sessionId);
+
   if (!wasActive) {
     toast("已删除会话");
     await refreshSessionList();
@@ -478,4 +527,3 @@ document.addEventListener("keydown", (event) => {
     closeSessionMenu();
   }
 });
-

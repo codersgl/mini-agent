@@ -5,6 +5,9 @@ import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { formatTokens } from "../core/utils.js";
 
+/* 各会话已知的最近一次用量，切换会话时用来回显，避免请求被生成锁阻塞。 */
+const usageBySession = new Map();
+
 export function renderContextUsage(usage) {
   if (!usage || typeof usage !== "object") {
     return;
@@ -37,17 +40,33 @@ export function renderContextUsage(usage) {
       : `上下文约 ${formatTokens(tokens)} tokens`;
 }
 
-/* 从服务端拉取用量；失败时保持当前显示并返回 null。 */
-export async function refreshContextUsage() {
-  if (!state.sessionId) {
+/* 记住某会话的用量（不立即渲染）。 */
+export function rememberContextUsage(sessionId, usage) {
+  if (sessionId && usage && typeof usage === "object") {
+    usageBySession.set(sessionId, usage);
+  }
+}
+
+/* 切换到某会话时回显它已知的用量；没有记录则归零。 */
+export function showContextFor(sessionId) {
+  const usage = sessionId ? usageBySession.get(sessionId) : null;
+  renderContextUsage(usage ?? { tokens: 0, limit: 0, percent: 0 });
+}
+
+/* 从服务端拉取用量；只有仍在查看该会话时才渲染。 */
+export async function refreshContextUsage(sessionId = state.sessionId) {
+  if (!sessionId) {
     return null;
   }
   try {
     const response = await api(
-      `/sessions/${encodeURIComponent(state.sessionId)}/context`,
+      `/sessions/${encodeURIComponent(sessionId)}/context`,
     );
     const usage = await response.json();
-    renderContextUsage(usage);
+    rememberContextUsage(sessionId, usage);
+    if (sessionId === state.sessionId) {
+      renderContextUsage(usage);
+    }
     return usage;
   } catch (error) {
     console.debug("无法获取上下文用量", error);

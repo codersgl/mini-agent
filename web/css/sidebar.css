@@ -148,6 +148,31 @@
   white-space: nowrap;
 }
 
+/* 该会话正在生成：标题后跟一个脉冲小圆点。 */
+.session-row-item.is-generating .session-item-title::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  vertical-align: middle;
+  background: var(--accent);
+  border-radius: 50%;
+  animation: session-pulse 1s ease-in-out infinite;
+}
+
+@keyframes session-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .sidebar-footer {
   display: grid;
   gap: 8px;

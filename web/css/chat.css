@@ -83,6 +83,30 @@
   margin-bottom: 0;
 }
 
+/* 每个会话一个容器，切换会话只替换它，从而保留后台生成会话的 DOM。
+ * 容器自身填满可视高度（便于欢迎页垂直居中），内容超出时由 #messages 滚动。 */
+.messages > .session-view {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+  margin: 0;
+}
+
+.session-view > * {
+  flex: 0 0 auto;
+  width: min(var(--measure), 100%);
+  margin: 0 auto 18px;
+}
+
+.session-view > *:last-child {
+  margin-bottom: 0;
+}
+
+.session-view > .welcome {
+  margin: auto;
+}
+
 /* 工具卡片与助手正文左对齐，左侧留出头像列画时间线。 */
 .tool-run {
   display: grid;

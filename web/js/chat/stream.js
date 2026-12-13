@@ -1,18 +1,32 @@
-/* 发送消息、解析 SSE，并把事件分发到消息气泡与工具卡片。 */
+/* 发送消息、解析 SSE，并把事件分发到消息气泡与工具卡片。
+ *
+ * 生成与「正在查看哪个会话」解耦：流绑定到某个 sessionId（ctx.sessionId），
+ * 渲染写入该会话自己的容器（ctx.view）。因此生成期间可以切到别的会话查看，
+ * 后台流仍会继续把结果写回它自己的容器里。
+ */
 
 import { readError } from "../core/api.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { autoResize } from "../ui/composer.js";
-import { renderContextUsage } from "../ui/context.js";
-import { cancelQueue, clearQueue, queueMessage } from "../ui/queue.js";
+import {
+  rememberContextUsage,
+  renderContextUsage,
+} from "../ui/context.js";
+import {
+  cancelQueue,
+  clearQueue,
+  queueMessage,
+  refundQueueToSession,
+} from "../ui/queue.js";
 import { followScroll, isNearBottom, scrollToBottom } from "../ui/scroll.js";
 import { closeSlashMenu } from "../ui/slash.js";
 import {
   announce,
+  beginStreaming,
+  endStreaming,
   markConnectionError,
   setStatus,
-  setStreaming,
 } from "../ui/status.js";
 import {
   appendAssistantNotice,
@@ -28,8 +42,13 @@ import {
   stopThinking,
 } from "./messages.js";
 import { handleSlashCommand } from "./commands.js";
-import { applyTitle, createNewSession, refreshSessionList } from "./session.js";
+import {
+  applyTitle,
+  createNewSession,
+  refreshSessionList,
+} from "./session.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
+import { getView } from "./views.js";
 
 /* 中断当前流式请求；未在生成时为无操作。 */
 export function abortStreaming() {
@@ -64,6 +83,11 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
     return;
   }
 
+  // 只读查看其他会话（另一会话正在生成）时不允许发送。
+  if (state.streaming && state.streamSessionId !== state.sessionId) {
+    return;
+  }
+
   // 生成期间提交的消息先排队，本轮正常结束后自动发送。
   if (state.streaming) {
     // 已有排队消息时合并成一条，不丢内容。
@@ -73,30 +97,43 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
     return;
   }
 
-  // 先进入生成状态：创建会话期间再次提交的消息会走排队，而不是并发发送。
-  setStreaming(true);
+  // 创建会话是异步的；期间再次提交直接忽略，避免建出两个会话。
+  if (state.starting) {
+    return;
+  }
 
   if (!state.sessionId) {
+    state.starting = true;
     try {
       await createNewSession({ greeting: false });
     } catch (error) {
+      state.starting = false;
       cancelQueue();
-      setStreaming(false);
       markConnectionError(error);
       appendErrorBlock(`无法创建会话：${error.message}`);
       return;
     }
+    state.starting = false;
   }
 
-  els.messages.querySelector(".welcome")?.remove();
-  appendUserMessage(message);
+  const sessionId = state.sessionId;
+  const view = getView(sessionId);
+
+  view.querySelector(".welcome")?.remove();
+  appendUserMessage(message, view);
   scrollToBottom();
   if (!keepDraft) {
     els.input.value = "";
     autoResize();
   }
 
+  // 进入生成状态：记录「哪个会话在生成」，并切换输入区为停止按钮。
+  beginStreaming(sessionId);
+  refreshSessionList();
+
   const ctx = {
+    sessionId,
+    view,
     current: null,
     currentText: "",
     reasoningText: "",
@@ -118,9 +155,11 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
   const controller = new AbortController();
   state.abortController = controller;
 
+  const viewing = () => state.sessionId === sessionId;
+
   try {
     const response = await fetch(
-      `/sessions/${encodeURIComponent(state.sessionId)}/messages/stream`,
+      `/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
       {
         method: "POST",
         headers: {
@@ -139,7 +178,9 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
       throw new Error("当前浏览器不支持流式响应");
     }
 
-    setStatus("online", "本地接口在线");
+    if (viewing()) {
+      setStatus("online", "本地接口在线");
+    }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -160,12 +201,16 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
   } catch (error) {
     if (error?.name === "AbortError") {
       ctx.aborted = true;
-      announce("已停止生成");
+      if (viewing()) {
+        announce("已停止生成");
+      }
     } else {
-      markConnectionError(error);
       const detail = error?.message || String(error);
-      appendErrorBlock(detail);
-      announce(`请求失败：${detail}`);
+      appendErrorBlock(detail, view);
+      if (viewing()) {
+        markConnectionError(error);
+        announce(`请求失败：${detail}`);
+      }
     }
   } finally {
     if (state.abortController === controller) {
@@ -198,20 +243,26 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
     }
 
     if (ctx.aborted && !ctx.current && !ctx.sawText) {
-      appendAssistantNotice("已停止生成");
+      appendAssistantNotice("已停止生成", view);
     }
 
-    setStreaming(false);
+    endStreaming();
+    refreshSessionList();
 
-    if (state.queued) {
-      const next = state.queued;
-      if (ctx.completed) {
-        clearQueue();
-        // 排队期间输入框里可能已有新草稿，自动发送时不要清掉它。
-        sendMessage(next, { keepDraft: true });
+    // 处理排队消息：只在仍在查看该会话时自动续发；否则退回该会话草稿。
+    if (state.queued && state.queuedSessionId === sessionId) {
+      if (viewing()) {
+        const next = state.queued;
+        if (ctx.completed) {
+          clearQueue();
+          // 排队期间输入框里可能已有新草稿，自动发送时不要清掉它。
+          sendMessage(next, { keepDraft: true });
+        } else {
+          // 被停止或出错时不替用户做决定：把排队的消息放回输入框。
+          cancelQueue();
+        }
       } else {
-        // 被停止或出错时不替用户做决定：把排队的消息放回输入框。
-        cancelQueue();
+        refundQueueToSession(sessionId);
       }
     }
   }
@@ -304,10 +355,12 @@ function handleEvent(event, ctx) {
       ctx.reasoningText = "";
 
       const card = createToolCard(event, { live: true });
-      appendToolCard(card);
+      appendToolCard(card, ctx.view);
       ctx.toolCards.push(card);
       ctx.toolCardsById.set(event.id, card);
-      followScroll(stick);
+      if (state.sessionId === ctx.sessionId) {
+        followScroll(stick);
+      }
       break;
     }
 
@@ -331,7 +384,7 @@ function handleEvent(event, ctx) {
           tool_name: "tool",
           params: {},
         }, { live: true });
-        appendToolCard(card);
+        appendToolCard(card, ctx.view);
         ctx.toolCards.push(card);
         ctx.toolCardsById.set(event.id, card);
       }
@@ -340,14 +393,19 @@ function handleEvent(event, ctx) {
       ctx.currentText = "";
       ctx.reasoningText = "";
       beginAssistant(ctx);
-      followScroll(stick);
+      if (state.sessionId === ctx.sessionId) {
+        followScroll(stick);
+      }
       break;
     }
 
     case "done": {
       const finalMessage = event.message || {};
       if (event.usage) {
-        renderContextUsage(event.usage);
+        rememberContextUsage(ctx.sessionId, event.usage);
+        if (state.sessionId === ctx.sessionId) {
+          renderContextUsage(event.usage);
+        }
       }
       ctx.completed = true;
       stopThinking(ctx);
@@ -356,7 +414,7 @@ function handleEvent(event, ctx) {
         if (finalMessage.content) {
           appendText(ctx, finalMessage.content);
         } else if (!ctx.reasoningText.trim()) {
-          appendAssistantNotice("模型没有返回内容。");
+          appendAssistantNotice("模型没有返回内容。", ctx.view);
         }
       } else if (!ctx.currentText.trim() && finalMessage.content) {
         appendText(ctx, finalMessage.content);
@@ -365,7 +423,9 @@ function handleEvent(event, ctx) {
       if (ctx.current) {
         flushAnswerRender(ctx);
       }
-      announce(spokenAnswer(ctx) || "回复已完成");
+      if (state.sessionId === ctx.sessionId) {
+        announce(spokenAnswer(ctx) || "回复已完成");
+      }
 
       if (ctx.current && !ctx.currentText.trim() && !ctx.reasoningText.trim()) {
         ctx.current.remove();
@@ -379,9 +439,11 @@ function handleEvent(event, ctx) {
     }
 
     case "title":
-      // 首个回合结束后由服务端生成会话标题：更新顶栏并刷新侧栏列表。
+      // 首个回合结束后由服务端生成会话标题：仅当仍在该会话时更新顶栏。
       if (event.title) {
-        applyTitle(event.title);
+        if (state.sessionId === ctx.sessionId) {
+          applyTitle(event.title);
+        }
         refreshSessionList();
       }
       break;
@@ -399,8 +461,10 @@ function handleEvent(event, ctx) {
       }
       ctx.current = null;
       ctx.reasoningText = "";
-      appendErrorBlock(event.detail || "请求失败");
-      announce(`请求失败：${event.detail || "未知错误"}`);
+      appendErrorBlock(event.detail || "请求失败", ctx.view);
+      if (state.sessionId === ctx.sessionId) {
+        announce(`请求失败：${event.detail || "未知错误"}`);
+      }
       break;
 
     default:

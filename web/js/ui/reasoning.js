@@ -47,6 +47,12 @@ export function initReasoning() {
   });
 }
 
+/* 仅把本地记住的选项回显到 UI，不发起请求（用于切换到正在生成的会话，
+ * 此时 PATCH settings 会被该会话的生成锁阻塞）。 */
+export function showStoredReasoning() {
+  applyValue(readStorage(STORAGE_KEYS.reasoning) ?? "");
+}
+
 /* 会话切换后把本地选择同步到新建的 Agent。 */
 export async function syncReasoning() {
   const stored = readStorage(STORAGE_KEYS.reasoning) ?? "";

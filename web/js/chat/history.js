@@ -11,14 +11,14 @@ import {
 } from "./messages.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
 
-export function renderHistory(messages) {
-  clearMessages();
+export function renderHistory(messages, container) {
+  clearMessages({ container });
   const visible = Array.isArray(messages)
     ? messages.filter((message) => message.type !== "system")
     : [];
 
   if (visible.length === 0) {
-    showWelcome();
+    showWelcome(container);
     return;
   }
 
@@ -31,12 +31,12 @@ export function renderHistory(messages) {
 
   for (const message of messages) {
     if (message.type === "summary") {
-      appendContextMarker();
+      appendContextMarker(undefined, container);
       continue;
     }
 
     if (message.type === "user") {
-      appendUserMessage(message.content || "");
+      appendUserMessage(message.content || "", container);
       continue;
     }
 
@@ -45,6 +45,7 @@ export function renderHistory(messages) {
         appendAssistantStatic(
           message.content || "",
           message.reasoning_content || "",
+          container,
         );
       }
       for (const call of message.tool_calls || []) {
@@ -55,7 +56,7 @@ export function renderHistory(messages) {
         } else {
           settleToolCard(card, "未完成");
         }
-        appendToolCard(card);
+        appendToolCard(card, container);
       }
     }
   }
