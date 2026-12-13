@@ -1,8 +1,12 @@
 import unittest
 
-from mini_agent import Agent, AgentConfig
-from mini_agent.errors import MaxStepsExceeded
-from mini_agent.messages import AssistantMessage, ToolRequest
+from mini_agent import (
+    Agent,
+    AgentConfig,
+    AssistantMessage,
+    MaxStepsExceeded,
+    ToolRequest,
+)
 from mini_agent.tools import default_registry
 
 

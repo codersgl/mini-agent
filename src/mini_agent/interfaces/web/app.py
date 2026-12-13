@@ -1,0 +1,106 @@
+"""FastAPI 适配层：HTTP 请求 → SessionManager → Agent。"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from ...core.config import load_settings
+from ...core.errors import MiniAgentError
+from ...storage import SqliteHistoryStore
+from .sessions import SessionManager
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1)
+
+
+class SessionInfo(BaseModel):
+    session_id: str
+
+
+class ChatResponse(BaseModel):
+    content: str
+    messages: list[dict[str, Any]]
+
+
+def create_app(
+    manager: SessionManager | None = None,
+    *,
+    db_path: str | Path = "sessions.db",
+    static_dir: str | Path | None = Path("web"),
+) -> FastAPI:
+    """构建应用；``manager`` 可由测试注入（配合假模型，避免真实请求）。"""
+    app = FastAPI(title="mini-agent", version="0.1.0")
+    if manager is None:
+        manager = SessionManager(
+            store=SqliteHistoryStore(db_path),
+            settings=load_settings(),
+        )
+    app.state.sessions = manager
+
+    @app.post("/sessions", response_model=SessionInfo, status_code=201)
+    def create_session() -> SessionInfo:
+        # 会话按需创建：首次发消息时才恢复历史并构造 Agent。
+        return SessionInfo(session_id=uuid.uuid4().hex)
+
+    @app.post("/sessions/{session_id}/messages", response_model=ChatResponse)
+    def send_message(session_id: str, body: ChatRequest) -> ChatResponse:
+        session = manager.get(session_id)
+        with session.lock:
+            try:
+                reply = session.agent.run(body.message)
+            except MiniAgentError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            manager.save(session_id, session.agent)
+            messages = [message.to_dict() for message in session.agent.history]
+        return ChatResponse(content=reply.content, messages=messages)
+
+    @app.get("/sessions/{session_id}/messages")
+    def get_history(session_id: str) -> list[dict[str, Any]]:
+        session = manager.get(session_id)
+        return [message.to_dict() for message in session.agent.history]
+
+    @app.post("/sessions/{session_id}/messages/stream")
+    def stream_message(session_id: str, body: ChatRequest) -> StreamingResponse:
+        """SSE：逐条推送 ``text`` / ``tool_call`` / ``tool_result`` / ``done``。"""
+        session = manager.get(session_id)
+
+        def events() -> Iterator[str]:
+            with session.lock:
+                try:
+                    for event in session.agent.run_stream(body.message):
+                        yield _sse(event.to_dict())
+                except MiniAgentError as exc:
+                    yield _sse({"type": "error", "detail": str(exc)})
+                    return
+                manager.save(session_id, session.agent)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/sessions/{session_id}/reset", status_code=204)
+    def reset_session(session_id: str) -> None:
+        manager.reset(session_id)
+
+    if static_dir is not None:
+        directory = Path(static_dir)
+        if directory.is_dir():
+            app.mount("/", StaticFiles(directory=directory, html=True), name="web")
+
+    return app
+
+
+def _sse(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"

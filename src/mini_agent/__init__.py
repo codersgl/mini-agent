@@ -1,17 +1,28 @@
-"""mini-agent：可复用的 Agent 核心与接口适配层。"""
+"""mini-agent：可复用的 Agent 核心与接口适配层。
 
-from .agent import Agent
+这是唯一公开门面：核心实现位于 ``core/``，适配器位于 ``providers/``、
+``storage/``、``tools/``，入口位于 ``interfaces/``。
+"""
+
 from .bootstrap import build_agent
-from .config import (
+from .core.agent import Agent
+from .core.config import (
     AgentConfig,
     ModelConfig,
     ProviderConfig,
     Settings,
     load_settings,
 )
-from .errors import ConfigError, MaxStepsExceeded, MiniAgentError
-from .history import HistoryStore, InMemoryHistoryStore
-from .messages import (
+from .core.errors import ConfigError, MaxStepsExceeded, MiniAgentError
+from .core.events import (
+    RunEvent,
+    RunFinished,
+    TextDelta,
+    ToolCallFinished,
+    ToolCallStarted,
+)
+from .core.history import HistoryStore, InMemoryHistoryStore
+from .core.messages import (
     AssistantMessage,
     Context,
     SystemMessage,
@@ -19,7 +30,13 @@ from .messages import (
     ToolResponse,
     UserMessage,
 )
-from .model import ChatModel, OpenAICompatibleModel
+from .core.model import (
+    ChatModel,
+    MessageDone,
+    StreamingChatModel,
+    TextChunk,
+)
+from .providers import OpenAICompatibleModel
 from .storage import SqliteHistoryStore
 from .tools import EchoTool, Tool, ToolRegistry, default_registry
 
@@ -34,14 +51,22 @@ __all__ = [
     "HistoryStore",
     "InMemoryHistoryStore",
     "MaxStepsExceeded",
+    "MessageDone",
     "MiniAgentError",
     "ModelConfig",
     "OpenAICompatibleModel",
     "ProviderConfig",
+    "RunEvent",
+    "RunFinished",
     "Settings",
     "SqliteHistoryStore",
+    "StreamingChatModel",
     "SystemMessage",
+    "TextChunk",
+    "TextDelta",
     "Tool",
+    "ToolCallFinished",
+    "ToolCallStarted",
     "ToolRegistry",
     "ToolRequest",
     "ToolResponse",

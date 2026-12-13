@@ -15,5 +15,8 @@ wheels/
 
 # Local secrets and overrides
 .env
+
+# Web session database
+sessions.db
 config.local.toml
 .env

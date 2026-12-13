@@ -1,1 +1,1 @@
-"""接口层：CLI 现在，Web / Desktop 未来。"""
+"""接口层：CLI、Web；Desktop 待补充。"""

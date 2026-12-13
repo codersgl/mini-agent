@@ -8,10 +8,10 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..agent import Agent
 from ..bootstrap import build_agent
-from ..config import load_settings
-from ..errors import MiniAgentError
+from ..core.agent import Agent
+from ..core.config import load_settings
+from ..core.errors import MiniAgentError
 
 EXIT_COMMANDS = {"exit", "quit"}
 

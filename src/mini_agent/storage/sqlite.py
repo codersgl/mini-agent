@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
-from ..messages import Context
+from ..core.messages import Context
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS session_history (

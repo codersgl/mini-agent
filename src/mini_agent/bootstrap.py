@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from .agent import Agent
-from .config import Settings, load_settings
-from .messages import Context
-from .model import OpenAICompatibleModel
+from .core.agent import Agent
+from .core.config import Settings, load_settings
+from .core.messages import Context
+from .providers import OpenAICompatibleModel
 from .tools import default_registry
 
 

@@ -1,10 +1,10 @@
-"""OpenAI 兼容的模型客户端。"""
+"""OpenAI 兼容的模型适配器：把 ChatModel 端口映射到 openai SDK。"""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
-from typing import Any, Protocol, cast
+from collections.abc import Iterator, Sequence
+from typing import Any, cast
 
 from openai import Omit, OpenAI
 from openai.types.chat import (
@@ -12,15 +12,10 @@ from openai.types.chat import (
     ChatCompletionToolParam,
 )
 
-from .config import ModelConfig
-from .messages import AssistantMessage, Context, ToolRequest, ToolResponse
-from .tools import ToolRegistry
-
-
-class ChatModel(Protocol):
-    """Agent 依赖的最小模型接口，便于测试和替换实现。"""
-
-    def __call__(self, messages: Sequence[Context]) -> AssistantMessage: ...
+from ..core.config import ModelConfig
+from ..core.messages import AssistantMessage, Context, ToolRequest, ToolResponse
+from ..core.model import MessageDone, ModelEvent, TextChunk
+from ..tools import ToolRegistry
 
 
 def _parse_args(raw: str) -> dict[str, Any]:
@@ -46,13 +41,7 @@ class OpenAICompatibleModel:
         )
 
     def __call__(self, messages: Sequence[Context]) -> AssistantMessage:
-        schemas = cast(list[ChatCompletionToolParam], self.tools.schemas())
-        resp = self.client.chat.completions.create(
-            model=self.model_name,
-            messages=cast(list[ChatCompletionMessageParam], _to_wire(messages)),
-            tools=schemas if schemas else Omit(),
-            tool_choice="auto" if schemas else Omit(),
-        )
+        resp = self.client.chat.completions.create(**self._payload(messages))
 
         msg = resp.choices[0].message
         tool_calls = [
@@ -68,6 +57,56 @@ class OpenAICompatibleModel:
             content=msg.content or "",
             tool_calls=tool_calls,
         )
+
+    def stream(self, messages: Sequence[Context]) -> Iterator[ModelEvent]:
+        """增量输出文本，最后给出带工具调用的完整消息。"""
+        stream = self.client.chat.completions.create(
+            **self._payload(messages), stream=True
+        )
+        parts: list[str] = []
+        pending: dict[int, dict[str, str]] = {}
+
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                parts.append(delta.content)
+                yield TextChunk(text=delta.content)
+
+            for call in delta.tool_calls or []:
+                slot = pending.setdefault(
+                    call.index or 0, {"id": "", "name": "", "arguments": ""}
+                )
+                if call.id:
+                    slot["id"] = call.id
+                if call.function is not None:
+                    if call.function.name:
+                        slot["name"] = call.function.name
+                    if call.function.arguments:
+                        slot["arguments"] += call.function.arguments
+
+        tool_calls = [
+            ToolRequest(
+                id=slot["id"],
+                tool_name=slot["name"],
+                params=_parse_args(slot["arguments"]),
+            )
+            for _, slot in sorted(pending.items())
+            if slot["name"]
+        ]
+        yield MessageDone(
+            message=AssistantMessage(content="".join(parts), tool_calls=tool_calls)
+        )
+
+    def _payload(self, messages: Sequence[Context]) -> dict[str, Any]:
+        schemas = cast(list[ChatCompletionToolParam], self.tools.schemas())
+        return {
+            "model": self.model_name,
+            "messages": cast(list[ChatCompletionMessageParam], _to_wire(messages)),
+            "tools": schemas if schemas else Omit(),
+            "tool_choice": "auto" if schemas else Omit(),
+        }
 
 
 def _to_wire(ctxs: Sequence[Context]) -> list[dict[str, Any]]:

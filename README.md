@@ -7,13 +7,18 @@
 ```
 mini-agent/
 ├── src/mini_agent/
-│   ├── agent.py            # Agent 主循环（无 I/O）
-│   ├── model.py            # OpenAI 兼容模型客户端 + ChatModel 协议
-│   ├── messages.py         # 对话消息数据结构
-│   ├── config.py           # 配置加载（无 UI 依赖）
-│   ├── errors.py           # 可预期错误
-│   ├── history.py          # HistoryStore 端口 + 内存实现
+│   ├── __init__.py         # 唯一公开门面（re-export 全部公开 API）
 │   ├── bootstrap.py        # 组合根：配置 + 模型 + 工具 → Agent
+│   ├── core/               # 纯领域：不依赖第三方 SDK，不做 I/O 展示
+│   │   ├── agent.py        # Agent 主循环（无 I/O）
+│   │   ├── model.py        # ChatModel / StreamingChatModel 协议 + 流事件
+│   │   ├── messages.py     # 对话消息数据结构
+│   │   ├── config.py       # 配置加载（无 UI 依赖）
+│   │   ├── errors.py       # 可预期错误
+│   │   ├── events.py       # 流式运行时事件（text / tool_call / done）
+│   │   └── history.py      # HistoryStore 端口 + 内存实现
+│   ├── providers/
+│   │   └── openai.py       # OpenAI 兼容模型适配器（唯一 import openai 处）
 │   ├── storage/
 │   │   └── sqlite.py       # HistoryStore 的 SQLite 适配器
 │   ├── tools/
@@ -24,16 +29,21 @@ mini-agent/
 │   │   ├── shell.py        # bash
 │   │   └── paths.py        # 文件工具的路径解析与工作目录约束
 │   └── interfaces/
-│       └── cli.py          # 命令行入口（当前唯一的 UI 适配层）
+│       ├── cli.py          # 命令行入口
+│       └── web/            # FastAPI 适配层（本地 HTTP 接口）
+│           ├── app.py      # 路由：会话 / 消息 / 重置
+│           ├── sessions.py # SessionManager：会话 → Agent + 锁
+│           └── __main__.py # mini-agent-web 启动入口
 ├── tests/                  # 不依赖网络的单元测试
 ├── config.toml             # 默认配置（提交入库）
 ├── config.local.toml       # 可选本地覆盖（已在 .gitignore 中）
 └── pyproject.toml
 ```
 
-核心约定：`src/mini_agent/` 内除 `interfaces/` 外不允许出现 `print`、`input`、
-框架依赖或模块级全局状态；新增入口时只需要在 `interfaces/` 下组装
-`bootstrap.build_agent()`。
+核心约定：`core/` 不 import 第三方包，也不出现 `print`、`input` 或模块级
+全局状态；外部依赖只通过 `providers/`（模型）、`storage/`（持久化）和
+`interfaces/`（入口）进入。`bootstrap.py` 是唯一知道具体实现的组合根，
+新增入口时在 `interfaces/` 下调用 `bootstrap.build_agent()` 即可。
 
 ## 快速开始
 
@@ -42,6 +52,8 @@ uv sync
 cp .env.example .env        # 或直接设置 DEEPSEEK_API_KEY
 uv run mini-agent "用 echo 重复：hello"
 uv run mini-agent           # 交互模式，/reset 清空上下文
+uv sync --extra web         # 首次使用 Web 接口时安装可选依赖
+uv run mini-agent-web       # 本地 Web 接口，默认 127.0.0.1:8000
 uv run python -m unittest discover -s tests -v
 ```
 
@@ -121,12 +133,68 @@ class WeatherTool(Tool):
 然后在 `bootstrap.build_agent()` 中注册到 registry（可在 `tools/builtin.py`
 或独立的工具模块中提供 `register_*` 函数）。
 
-## 后续 Web / Desktop
+## Web 接口（可选）
 
-- **Web**：新增 `src/mini_agent/interfaces/web/`（FastAPI 应用），复用
-  `build_agent()`；每个会话持有一个 `Agent` 实例。流式输出可在 `Agent.run`
-  旁增加事件生成器，接口层无需改动核心逻辑。
+`interfaces/web/` 是纯适配层：复用 `build_agent()` 与 `HistoryStore`，核心循环
+没有改动。默认只监听 `127.0.0.1`，适合本地使用。
+
+```bash
+uv sync --extra web
+uv run mini-agent-web --port 8000 --db sessions.db
+```
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /sessions` | 创建会话，返回 `session_id`（首次发消息时才真正构造 Agent） |
+| `POST /sessions/{id}/messages` | 发送一条消息，返回回复与完整上下文 |
+| `POST /sessions/{id}/messages/stream` | SSE 流式输出，逐条推送事件 |
+| `GET /sessions/{id}/messages` | 读取会话上下文（含 system 消息） |
+| `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
+
+```bash
+curl -s localhost:8000/sessions
+# {"session_id":"..."}
+curl -s localhost:8000/sessions/<id>/messages \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"用 echo 重复：hello"}'
+
+# 流式：每条 SSE 事件的 data 都是一个 JSON 对象
+curl -N localhost:8000/sessions/<id>/messages/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"你好"}'
+```
+
+事件类型（定义在 `core/events.py`，`to_dict()` 可直接 JSON 化）：
+
+| `type` | 字段 | 说明 |
+| --- | --- | --- |
+| `text` | `text` | 增量文本，拼接后即完整回复 |
+| `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
+| `tool_result` | `id`、`content` | 工具执行结果 |
+| `done` | `message` | 本轮结束，携带完整 assistant 消息 |
+| `error` | `detail` | 已开始推送后出错时以事件形式返回 |
+
+约定与限制：
+
+- 每个 `session_id` 对应一个 `Agent` 实例；同一会话的请求用锁串行化，避免
+  历史交错。会话表在进程内缓存，因此请保持 **单 worker**（`uvicorn` 默认值）。
+- 历史通过 `SqliteHistoryStore` 落盘（默认 `sessions.db`，已 gitignore），
+  `manager.save()` 在每个成功回合后覆盖写入。
+- 请求体只接受消息文本；API key 仍从服务端环境变量或配置文件读取，
+  不会通过 HTTP 传入。
+- 工具集与 CLI 相同，包含 `bash`。只监听回环地址时风险可控；若要暴露到
+  局域网或公网，请先收紧 registry（例如只保留 `echo` 与指定 root 的文件工具）
+  并加上鉴权。
+- 端点使用同步函数，由 Starlette 放入线程池执行，因此 `agent.run()` 与工具
+  的阻塞调用不会卡住事件循环。
+- 流式端点基于 `Agent.run_stream()`；模型实现 `stream()` 时按增量推送，否则
+  退化为单次调用（整段文本作为一个 `text` 事件），事件序列保持一致。
+  `Agent.run()` 的行为与返回值不变。
+
+## 后续 Desktop
+
 - **Desktop**：桌面壳（Tauri / Electron）放在仓库根目录 `desktop/`，通过 HTTP
-  或 sidecar 调用同一套后端；前端资源可放 `web/`。
-- 若三类端共用请求模型，可增加 `src/mini_agent/schema.py` 作为协议层，
-  但核心数据结构（`messages.py`）应保持框架无关。
+  或 sidecar 调用同一套后端；前端资源可放 `web/`，`interfaces/web` 会在该
+  目录存在时自动挂载为静态首页。
+- 若各端共用请求模型，可增加 `src/mini_agent/schema.py` 作为协议层，
+  但核心数据结构（`core/messages.py`）应保持框架无关。

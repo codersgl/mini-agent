@@ -6,8 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mini_agent.config import load_settings
-from mini_agent.errors import ConfigError
+from mini_agent import ConfigError, load_settings
 
 ENV_KEYS = [
     "MINI_AGENT_CONFIG",
