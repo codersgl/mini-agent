@@ -1,0 +1,84 @@
+/* highlight.js 代码高亮配色：把 hljs 的 token 类映射到 base.css 的设计变量，
+   从而随明暗主题自动切换，无需引入外部主题文件。 */
+
+.md .code-block code.hljs {
+  display: block;
+  color: var(--ink);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-formula {
+  color: var(--syn-key);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-meta .hljs-string,
+.hljs-addition,
+.hljs-attribute {
+  color: var(--syn-string);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-meta {
+  color: var(--syn-num);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-selector-id,
+.hljs-selector-pseudo {
+  color: var(--syn-func);
+}
+
+.hljs-title.class_,
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-params {
+  color: var(--syn-type);
+}
+
+.hljs-attr,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-selector-class,
+.hljs-property,
+.hljs-variable.language_ {
+  color: var(--syn-attr);
+}
+
+.hljs-name,
+.hljs-tag,
+.hljs-deletion,
+.hljs-selector-attr {
+  color: var(--syn-tag);
+}
+
+.hljs-operator,
+.hljs-punctuation,
+.hljs-subst {
+  color: var(--ink);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
+}

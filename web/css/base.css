@@ -19,6 +19,15 @@
   --sidebar-muted: #9da293;
   --sidebar-line: #2d332c;
   --shadow: 0 10px 30px rgba(32, 28, 18, 0.08);
+  /* 代码高亮（highlight.js）配色，明暗主题各一套，见 highlight.css */
+  --syn-key: #cf222e;
+  --syn-string: #0a7d32;
+  --syn-num: #0550ae;
+  --syn-func: #8250df;
+  --syn-type: #953800;
+  --syn-attr: #0a3069;
+  --syn-tag: #116329;
+  --syn-comment: #6e7781;
   --mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono",
     "Noto Sans Mono CJK SC", monospace;
   --sans: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui,
@@ -46,6 +55,15 @@
   --sidebar-muted: #8f9788;
   --sidebar-line: #293028;
   --shadow: 0 14px 38px rgba(0, 0, 0, 0.35);
+  /* 代码高亮（highlight.js）暗色配色 */
+  --syn-key: #ff7b72;
+  --syn-string: #a5d6ff;
+  --syn-num: #79c0ff;
+  --syn-func: #d2a8ff;
+  --syn-type: #ffa657;
+  --syn-attr: #ffa657;
+  --syn-tag: #7ee787;
+  --syn-comment: #8b949e;
 }
 
 * {

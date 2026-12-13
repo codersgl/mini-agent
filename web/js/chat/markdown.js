@@ -4,6 +4,10 @@ import { escapeHtml } from "../core/utils.js";
 
 const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 
+// 行内公式：\( ... \) 或 $ ... $（换行内不成对、或紧邻 $$ 时按原文处理）
+const INLINE_MATH_RE =
+  /\\\(([\s\S]+?)\\\)|(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\s$])\$(?!\$)/g;
+
 export function renderMarkdown(text) {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
   let html = "";
@@ -31,6 +35,13 @@ export function renderMarkdown(text) {
 
     if (!line.trim()) {
       index += 1;
+      continue;
+    }
+
+    const mathBlock = matchMathBlock(lines, index);
+    if (mathBlock) {
+      html += renderMathBlock(mathBlock.content);
+      index = mathBlock.next;
       continue;
     }
 
@@ -94,6 +105,7 @@ function isBlockStart(lines, index) {
   const line = lines[index];
   return (
     /^\s*(```+|~~~+)/.test(line) ||
+    matchMathBlock(lines, index) !== null ||
     /^#{1,6}\s+/.test(line) ||
     /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line) ||
     /^\s*>/.test(line) ||
@@ -129,7 +141,24 @@ function renderInlineBlock(text) {
 }
 
 function renderInline(text) {
-  let html = escapeHtml(text);
+  // 先把行内公式抽成占位符，避免其中的 * _ < > 等被强调/转义规则二次处理。
+  const math = [];
+  const source = String(text ?? "").replace(
+    INLINE_MATH_RE,
+    (whole, parenTex, dollarTex) => {
+      const raw = parenTex != null ? parenTex : dollarTex;
+      const tex = raw.trim();
+      // 跳过空内容；$...$ 要求分隔符紧贴内容，规避「$5 到 $10」这类货币写法。
+      if (!tex || (parenTex == null && raw !== tex)) {
+        return whole;
+      }
+      const token = `\u0000MATH${math.length}\u0000`;
+      math.push(renderMath(tex, false));
+      return token;
+    },
+  );
+
+  let html = escapeHtml(source);
 
   html = html.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
   html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
@@ -151,6 +180,9 @@ function renderInline(text) {
     '$1<a href="$2" target="_blank" rel="noreferrer noopener">$2</a>',
   );
   html = html.replace(/\u0000LINK(\d+)\u0000/g, (_, index) => links[Number(index)]);
+
+  // 还原行内公式（此时已是 KaTeX 生成的受控 HTML）。
+  html = html.replace(/\u0000MATH(\d+)\u0000/g, (_, index) => math[Number(index)]);
 
   return html;
 }
@@ -345,6 +377,7 @@ function renderCodeBlock(code, lang) {
     String(lang || "")
       .replace(/[^\w+#.-]/g, "")
       .slice(0, 24) || "text";
+  const highlighted = highlightCode(code, language);
 
   return `
     <div class="code-block">
@@ -352,6 +385,94 @@ function renderCodeBlock(code, lang) {
         <span>${escapeHtml(language)}</span>
         <button class="copy-button" type="button" data-copy>复制</button>
       </div>
-      <pre><code>${escapeHtml(code)}</code></pre>
+      <pre><code class="hljs language-${escapeHtml(
+        language,
+      )}">${highlighted}</code></pre>
     </div>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 数学公式（KaTeX）                                                    */
+/* ------------------------------------------------------------------ */
+
+// 识别块级公式：$$ ... $$ 或 \[ ... \]，可跨行；未闭合时返回 null 按普通文本处理。
+function matchMathBlock(lines, index) {
+  const trimmed = lines[index].trim();
+  let open;
+  let close;
+  if (trimmed.startsWith("$$")) {
+    open = "$$";
+    close = "$$";
+  } else if (trimmed.startsWith("\\[")) {
+    open = "\\[";
+    close = "\\]";
+  } else {
+    return null;
+  }
+
+  const afterOpen = trimmed.slice(open.length);
+  const sameLineClose = afterOpen.indexOf(close);
+  if (sameLineClose !== -1) {
+    const content = afterOpen.slice(0, sameLineClose).trim();
+    return content ? { content, next: index + 1 } : null;
+  }
+
+  const buffer = [afterOpen];
+  let cursor = index + 1;
+  while (cursor < lines.length) {
+    const current = lines[cursor];
+    const closeAt = current.indexOf(close);
+    if (closeAt !== -1) {
+      buffer.push(current.slice(0, closeAt));
+      const content = buffer.join("\n").trim();
+      return content ? { content, next: cursor + 1 } : null;
+    }
+    buffer.push(current);
+    cursor += 1;
+  }
+  return null;
+}
+
+function renderMathBlock(tex) {
+  return `<div class="math-block">${renderMath(tex, true)}</div>`;
+}
+
+function renderMath(tex, display) {
+  const katex = globalThis.katex;
+  const source = String(tex ?? "");
+  if (!katex || typeof katex.renderToString !== "function") {
+    // 未加载 KaTeX（如单元测试或脚本加载失败）时安全降级为原文。
+    const delimited = display ? `$$${source}$$` : `$${source}$`;
+    return `<span class="math-fallback">${escapeHtml(delimited)}</span>`;
+  }
+  try {
+    return katex.renderToString(source, {
+      displayMode: display,
+      throwOnError: false,
+      strict: "ignore",
+      trust: false,
+    });
+  } catch (_error) {
+    return `<span class="math-fallback">${escapeHtml(source)}</span>`;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 代码高亮（highlight.js）                                             */
+/* ------------------------------------------------------------------ */
+
+// 用 highlight.js 生成带 token 的 HTML；库缺失或语言未知时退回转义后的纯文本。
+function highlightCode(code, language) {
+  const hljs = globalThis.hljs;
+  const source = String(code ?? "");
+  if (hljs && typeof hljs.highlight === "function") {
+    try {
+      if (language && language !== "text" && hljs.getLanguage?.(language)) {
+        return hljs.highlight(source, { language, ignoreIllegals: true }).value;
+      }
+    } catch (_error) {
+      // 落到下方纯文本分支
+    }
+  }
+  return escapeHtml(source);
 }

@@ -19,6 +19,21 @@ from ...storage import SqliteHistoryStore
 from .sessions import SessionManager
 
 
+class _NoCacheStaticFiles(StaticFiles):
+    """静态资源带 ``Cache-Control: no-cache``。
+
+    本地控制台经常在没有构建步骤的情况下热改前端，默认的启发式缓存会让浏览器
+    继续用旧 ``index.html`` / ``*.js``，导致改动“看不到”。``no-cache`` 要求
+    浏览器每次带条件请求重新校验（命中时返回 304，开销极小），从而总能拿到最新
+    资源；它不影响真正的缓存复用，只是强制校验。
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any):  # type: ignore[override]
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
 
@@ -299,7 +314,11 @@ def create_app(
     else:
         directory = None
     if directory is not None and directory.is_dir():
-        app.mount("/", StaticFiles(directory=directory, html=True), name="web")
+        app.mount(
+            "/",
+            _NoCacheStaticFiles(directory=directory, html=True),
+            name="web",
+        )
 
     return app
 

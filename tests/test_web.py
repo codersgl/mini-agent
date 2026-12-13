@@ -306,10 +306,19 @@ def test_serves_static_frontend(tmp_path: Path) -> None:
     assert index.status_code == 200
     assert index.headers["content-type"].startswith("text/html")
     assert 'id="messages"' in index.text
+    # 前端热改后浏览器要能拿到最新资源：静态响应应带 no-cache（强制条件校验）。
+    assert index.headers.get("cache-control") == "no-cache"
+
+    # vendor 的渲染库（KaTeX / highlight.js）应随前端一起对外提供。
+    assert 'src="vendor/katex/katex.min.js"' in index.text
+    assert 'src="vendor/highlight/highlight.min.js"' in index.text
+    assert client.get("/vendor/katex/katex.min.js").status_code == 200
+    assert client.get("/vendor/highlight/highlight.min.js").status_code == 200
 
     script = client.get("/js/main.js")
     assert script.status_code == 200
     assert "javascript" in script.headers["content-type"]
+    assert script.headers.get("cache-control") == "no-cache"
 
     # 静态挂载不能遮住 API 路由。
     assert client.post("/sessions").status_code == 201

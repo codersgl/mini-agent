@@ -16,6 +16,8 @@
     <link rel="stylesheet" href="css/chat.css" />
     <link rel="stylesheet" href="css/messages.css" />
     <link rel="stylesheet" href="css/markdown.css" />
+    <link rel="stylesheet" href="vendor/katex/katex.min.css" />
+    <link rel="stylesheet" href="css/highlight.css" />
     <link rel="stylesheet" href="css/tools.css" />
     <link rel="stylesheet" href="css/welcome.css" />
     <link rel="stylesheet" href="css/composer.css" />
@@ -209,6 +211,10 @@
     </template>
 
     <noscript>需要启用 JavaScript 才能使用 mini-agent Web 控制台。</noscript>
+    <!-- 本地 vendor 的渲染库（离线可用，无 CDN 依赖）：KaTeX 数学公式 + highlight.js 代码高亮。
+         两者为非模块 UMD 脚本，先于下面的 ESM 入口执行，向全局挂载 window.katex / window.hljs。 -->
+    <script src="vendor/katex/katex.min.js"></script>
+    <script src="vendor/highlight/highlight.min.js"></script>
     <script type="module" src="js/main.js"></script>
   </body>
 </html>

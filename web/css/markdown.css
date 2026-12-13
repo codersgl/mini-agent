@@ -336,3 +336,27 @@
   line-height: 1.62;
   tab-size: 2;
 }
+
+/* KaTeX 数学公式 */
+
+.md .math-block {
+  margin: 12px 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.md .math-block .katex-display {
+  margin: 0;
+}
+
+/* 行内公式在多行文本里与基线对齐，避免撑高行距 */
+.md .katex {
+  font-size: 1.05em;
+}
+
+/* KaTeX 的 display 模式自带上下外边距，这里交给 .math-block 统一控制 */
+.md .math-block .katex-display > .katex {
+  white-space: normal;
+}
+

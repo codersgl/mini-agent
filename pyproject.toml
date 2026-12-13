@@ -38,6 +38,7 @@ packages = ["src/mini_agent"]
 "web/css" = "mini_agent/interfaces/web/static/css"
 "web/js" = "mini_agent/interfaces/web/static/js"
 "web/assets" = "mini_agent/interfaces/web/static/assets"
+"web/vendor" = "mini_agent/interfaces/web/static/vendor"
 "config.toml" = "mini_agent/default_config.toml"
 
 # 保证从 sdist 重建 wheel 时前端与默认配置仍在包里。

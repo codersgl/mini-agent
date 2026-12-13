@@ -2,6 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { renderMarkdown } from "../js/chat/markdown.js";
 
+// 在给定全局 polyfill 的情况下运行 fn，结束后恢复原值，避免测试间相互污染。
+function withGlobals(globals, fn) {
+  const saved = new Map();
+  for (const key of Object.keys(globals)) {
+    saved.set(key, globalThis[key]);
+    globalThis[key] = globals[key];
+  }
+  try {
+    return fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) {
+        delete globalThis[key];
+      } else {
+        globalThis[key] = value;
+      }
+    }
+  }
+}
+
 test("headings", () => {
   assert.equal(renderMarkdown("# Title"), "<h1>Title</h1>");
   assert.equal(renderMarkdown("### Deep"), "<h3>Deep</h3>");
@@ -44,7 +64,10 @@ test("html is escaped", () => {
 test("fenced code blocks", () => {
   const html = renderMarkdown("```js\nconst a = 1 < 2;\n```");
   assert.match(html, /<span>js<\/span>/);
-  assert.match(html, /<pre><code>const a = 1 &lt; 2;<\/code><\/pre>/);
+  assert.match(
+    html,
+    /<pre><code class="hljs language-js">const a = 1 &lt; 2;<\/code><\/pre>/,
+  );
   assert.match(html, /data-copy/);
 });
 
@@ -71,4 +94,90 @@ test("nested and task lists", () => {
 test("blockquote and horizontal rule", () => {
   assert.equal(renderMarkdown("> hi"), "<blockquote><p>hi</p></blockquote>");
   assert.equal(renderMarkdown("---"), "<hr>");
+});
+
+// ---- 数学公式（KaTeX） ----
+
+const fakeKatex = {
+  renderToString(tex, options) {
+    const mode = options && options.displayMode ? "block" : "inline";
+    return `<span class="katex-stub katex-${mode}">${tex}</span>`;
+  },
+};
+
+test("inline math is rendered by katex and survives emphasis syntax", () => {
+  withGlobals({ katex: fakeKatex }, () => {
+    // $a * b * c$ 里的星号不应被当成斜体
+    assert.equal(
+      renderMarkdown("计算 $a * b * c$ 的值"),
+      '<p>计算 <span class="katex-stub katex-inline">a * b * c</span> 的值</p>',
+    );
+    // \( ... \) 形式
+    assert.equal(
+      renderMarkdown("公式 \\(x_i\\) 结束"),
+      '<p>公式 <span class="katex-stub katex-inline">x_i</span> 结束</p>',
+    );
+  });
+});
+
+test("block math ($$ ... $$ and \\[ ... \\]) renders as its own block", () => {
+  withGlobals({ katex: fakeKatex }, () => {
+    assert.equal(
+      renderMarkdown("$$\nE = mc^2\n$$"),
+      '<div class="math-block"><span class="katex-stub katex-block">E = mc^2</span></div>',
+    );
+    assert.equal(
+      renderMarkdown("\\[ a^2 + b^2 = c^2 \\]"),
+      '<div class="math-block"><span class="katex-stub katex-block">a^2 + b^2 = c^2</span></div>',
+    );
+  });
+});
+
+test("unclosed block math is left as plain text", () => {
+  withGlobals({ katex: fakeKatex }, () => {
+    const html = renderMarkdown("$$\nnot closed");
+    assert.match(html, /\$\$/);
+    assert.doesNotMatch(html, /katex-stub/);
+  });
+});
+
+test("currency like $5 to $10 is not treated as math", () => {
+  withGlobals({ katex: fakeKatex }, () => {
+    const html = renderMarkdown("价格 $5 到 $10 之间");
+    assert.doesNotMatch(html, /katex-stub/);
+    assert.match(html, /\$5 到 \$10/);
+  });
+});
+
+test("math falls back to escaped source when katex is unavailable", () => {
+  withGlobals({ katex: undefined }, () => {
+    assert.equal(
+      renderMarkdown("能量 $E=mc^2$"),
+      '<p>能量 <span class="math-fallback">$E=mc^2$</span></p>',
+    );
+  });
+});
+
+// ---- 代码高亮（highlight.js） ----
+
+test("code blocks use highlight.js spans when available", () => {
+  const fakeHljs = {
+    getLanguage: (name) => (name === "js" ? {} : undefined),
+    highlight: (code, options) =>
+      // 简化模拟：把整个源码包进 keyword span
+      ({ value: `<span class="hljs-keyword">${options.language}</span>` }),
+  };
+  withGlobals({ hljs: fakeHljs }, () => {
+    const html = renderMarkdown("```js\nlet x = 1;\n```");
+    assert.match(html, /class="hljs language-js"/);
+    assert.match(html, /<span class="hljs-keyword">js<\/span>/);
+  });
+});
+
+test("code blocks fall back to escaped text without highlight.js", () => {
+  withGlobals({ hljs: undefined }, () => {
+    const html = renderMarkdown("```unknownlang\n<a> & </a>\n```");
+    assert.match(html, /&lt;a&gt; &amp; &lt;\/a&gt;/);
+    assert.doesNotMatch(html, /hljs-keyword/);
+  });
 });

@@ -12,6 +12,9 @@ web/
 ├── eslint.config.js    # ESLint flat config
 ├── assets/
 │   └── favicon.svg
+├── vendor/             # 本地 vendor 的第三方渲染库（离线可用，不走 CDN）
+│   ├── katex/          # KaTeX 0.16.11：数学公式（含字体与 LICENSE）
+│   └── highlight/      # highlight.js 11.10.0：代码语法高亮（含 LICENSE）
 ├── tests/
 │   ├── markdown.test.js # Markdown 渲染器单元测试（node:test）
 │   ├── tools.test.js     # 工具调用摘要的单元测试
@@ -21,7 +24,8 @@ web/
 │   ├── sidebar.css     # 侧栏、页脚状态与通用图标按钮
 │   ├── chat.css        # 聊天外壳：顶栏、消息滚动区
 │   ├── messages.css    # 消息布局、头像、气泡
-│   ├── markdown.css    # Markdown 排版、思考过程、代码块
+│   ├── markdown.css    # Markdown 排版、思考过程、代码块、数学公式块
+│   ├── highlight.css    # 代码语法高亮（highlight.js token 配色，随主题切换）
 │   ├── tools.css       # 工具调用时间线
 │   ├── welcome.css     # 欢迎页与示例卡片
 │   ├── composer.css    # 输入框、上下文用量、思考强度、排队提示、发送/停止
@@ -88,7 +92,8 @@ web/
   内容，避免屏幕阅读器被高频增量刷屏。
 - 内置轻量 Markdown 渲染：标题、列表（含嵌套与任务列表）、表格、引用、
   分隔线、围栏代码块、行内代码、粗体/斜体/删除线与链接；代码块和工具输出
-  均可一键复制。
+  均可一键复制；围栏代码块按语言做语法高亮（highlight.js），行内 `$...$` /
+  `\(...\)` 与块级 `$$...$$` / `\[...\]` 数学公式用 KaTeX 渲染。
 - 思考过程来自 `reasoning` 事件，显示在可折叠面板中；在首个答案片段到达后
   自动收起，并标注耗时。
 - 工具调用以时间线展示：轨道对齐助手头像，节点表示运行中 / 完成 / 失败 /
@@ -119,6 +124,23 @@ web/
 - 欢迎页示例卡片来自 `core/config.js` 的 `QUICK_PROMPTS`，点击后填入输入框。
 
 所有 Markdown 都先转义 HTML，再生成受控标签，避免把模型输出当作 HTML 执行。
+数学公式与代码高亮的产物分别由 KaTeX（`trust:false`）和 highlight.js 生成，
+只插入到已转义文本之外，不会执行模型输出中的原始 HTML。
+
+### 第三方渲染库（本地 vendor）
+
+为了保持「零构建 + 本机离线运行」，KaTeX 与 highlight.js 直接 vendor 到
+`web/vendor/`，随静态资源一起由 `mini-agent-web` 托管，不依赖 CDN：
+
+- `vendor/katex/`：KaTeX 0.16.11（`katex.min.js`、`katex.min.css` 与 `fonts/` 的
+  woff2 字体），许可证见 `vendor/katex/LICENSE`。
+- `vendor/highlight/`：highlight.js 11.10.0 浏览器构建（`highlight.min.js`，含常用
+  语言），许可证见 `vendor/highlight/LICENSE`。
+
+二者以普通 `<script>` 在 ESM 入口前加载，向 `window.katex` / `window.hljs` 挂载；
+`chat/markdown.js` 在渲染时读取这两个全局对象，库缺失（如单元测试环境）时自动
+降级为纯文本。升级时替换对应文件即可，无需改渲染代码。
+
 
 ## 测试与静态检查
 
