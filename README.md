@@ -12,10 +12,17 @@ mini-agent/
 │   ├── messages.py         # 对话消息数据结构
 │   ├── config.py           # 配置加载（无 UI 依赖）
 │   ├── errors.py           # 可预期错误
+│   ├── history.py          # HistoryStore 端口 + 内存实现
 │   ├── bootstrap.py        # 组合根：配置 + 模型 + 工具 → Agent
+│   ├── storage/
+│   │   └── sqlite.py       # HistoryStore 的 SQLite 适配器
 │   ├── tools/
 │   │   ├── base.py         # Tool 协议、ToolRegistry
-│   │   └── builtin.py      # 内置工具（echo）
+│   │   ├── builtin.py      # echo
+│   │   ├── files.py        # read_file / write_file / edit_file / list_dir
+│   │   ├── search.py       # glob / grep
+│   │   ├── shell.py        # bash
+│   │   └── paths.py        # 文件工具的路径解析与工作目录约束
 │   └── interfaces/
 │       └── cli.py          # 命令行入口（当前唯一的 UI 适配层）
 ├── tests/                  # 不依赖网络的单元测试
@@ -51,6 +58,43 @@ uv run python -m unittest discover -s tests -v
 - 环境变量覆盖：`MINI_AGENT_PROVIDER`、`MINI_AGENT_MODEL`、
   `MINI_AGENT_BASE_URL`、`MINI_AGENT_TIMEOUT`、`MINI_AGENT_MAX_RETRIES`、
   `MINI_AGENT_MAX_STEP`、`MINI_AGENT_SYSTEM_PROMPT`。
+
+## 会话持久化
+
+`Agent` 只持有内存中的历史，不直接做持久化 I/O。需要跨进程或跨端恢复会话时，
+通过 `HistoryStore` 端口读写，由接口层在 `run` 之外调用：
+
+```python
+from mini_agent import InMemoryHistoryStore, SqliteHistoryStore, build_agent
+
+store = SqliteHistoryStore("sessions.db")  # 或 InMemoryHistoryStore()
+agent = build_agent(history=store.load("session-1"))
+reply = agent.run("你好")
+store.save("session-1", agent.history)
+```
+
+`HistoryStore` 是覆盖式端口：`SqliteHistoryStore` 每次写入会替换该会话的
+全部历史；同一文件可跨进程复用。`Context.to_dict()` / `Context.from_dict()`
+提供与框架无关的序列化，SQLite 适配器内部即按 JSON 落盘。恢复历史时以当前配置
+的 system prompt 为准，旧的 system 消息会被丢弃；因此更换配置不会残留过期的
+system 提示。
+
+## 内置工具
+
+| 工具 | 说明 |
+| --- | --- |
+| `echo` | 原样回显文本 |
+| `read_file` | 读取文本文件，支持 `offset` / `limit` |
+| `write_file` | 写入（覆盖）文件，自动创建父目录 |
+| `edit_file` | 精确文本替换，`replace_all` 控制是否全部替换 |
+| `list_dir` | 列出目录内容 |
+| `glob` | 按 glob 模式查找文件（支持 `**`） |
+| `grep` | 按正则搜索文件内容，支持 `include` 过滤 |
+| `bash` | 执行 shell 命令，返回输出与退出码 |
+
+文件类工具（`read_file` / `write_file` / `edit_file` / `list_dir` /
+`glob` / `grep`）默认以进程当前目录为工作目录，并拒绝访问该目录之外的路径；
+`bash` 在该目录下执行，但命令本身拥有与 Agent 进程相同的权限，请谨慎使用。
 
 ## 新增工具
 

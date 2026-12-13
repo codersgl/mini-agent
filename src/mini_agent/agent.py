@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from .config import AgentConfig
 from .errors import MaxStepsExceeded
 from .messages import (
@@ -22,12 +24,15 @@ class Agent:
         model: ChatModel,
         tools: ToolRegistry,
         config: AgentConfig,
+        history: Sequence[Context] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
         self.max_step = config.max_step
         self._system_prompt = SystemMessage(content=config.system_prompt)
-        self._history: list[Context] = [self._system_prompt]
+        # 恢复历史时以当前配置的 system prompt 为准，丢弃旧的 system 消息。
+        restored = [message for message in (history or []) if message.type != "system"]
+        self._history: list[Context] = [self._system_prompt, *restored]
 
     @property
     def history(self) -> list[Context]:

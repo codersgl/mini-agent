@@ -10,6 +10,7 @@ from .config import (
     load_settings,
 )
 from .errors import ConfigError, MaxStepsExceeded, MiniAgentError
+from .history import HistoryStore, InMemoryHistoryStore
 from .messages import (
     AssistantMessage,
     Context,
@@ -19,6 +20,7 @@ from .messages import (
     UserMessage,
 )
 from .model import ChatModel, OpenAICompatibleModel
+from .storage import SqliteHistoryStore
 from .tools import EchoTool, Tool, ToolRegistry, default_registry
 
 __all__ = [
@@ -29,12 +31,15 @@ __all__ = [
     "ConfigError",
     "Context",
     "EchoTool",
+    "HistoryStore",
+    "InMemoryHistoryStore",
     "MaxStepsExceeded",
     "MiniAgentError",
     "ModelConfig",
     "OpenAICompatibleModel",
     "ProviderConfig",
     "Settings",
+    "SqliteHistoryStore",
     "SystemMessage",
     "Tool",
     "ToolRegistry",

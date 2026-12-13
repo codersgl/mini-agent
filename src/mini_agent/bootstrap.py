@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from .agent import Agent
 from .config import Settings, load_settings
+from .messages import Context
 from .model import OpenAICompatibleModel
 from .tools import default_registry
 
 
-def build_agent(settings: Settings | None = None) -> Agent:
+def build_agent(
+    settings: Settings | None = None,
+    *,
+    history: Sequence[Context] | None = None,
+) -> Agent:
     settings = settings or load_settings()
     tools = default_registry()
     model = OpenAICompatibleModel(config=settings.model, tools=tools)
-    return Agent(model=model, tools=tools, config=settings.agent)
+    return Agent(
+        model=model,
+        tools=tools,
+        config=settings.agent,
+        history=history,
+    )
