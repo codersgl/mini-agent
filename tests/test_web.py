@@ -197,6 +197,52 @@ def test_unknown_session_returns_fresh_context(make_client) -> None:
     assert [m["type"] for m in history] == ["system"]
 
 
+def test_created_session_is_listed_immediately(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    listing = client.get("/sessions").json()
+    entry = next((it for it in listing if it["session_id"] == session_id), None)
+    assert entry is not None
+    assert entry["title"] is None
+
+
+def test_created_empty_session_survives_new_manager(make_client) -> None:
+    first_client = make_client()
+    session_id = _new_session(first_client)
+
+    # 新 store / manager 实例读同一个 SQLite 文件：空会话也应还在列表里。
+    second_client = make_client()
+    listing = second_client.get("/sessions").json()
+    assert any(it["session_id"] == session_id for it in listing)
+
+
+def test_new_session_replaces_empty_previous(make_client) -> None:
+    client = make_client()
+    first = _new_session(client)
+
+    response = client.post(f"/sessions?replaces={first}")
+    assert response.status_code == 201
+    new_id = response.json()["session_id"]
+
+    ids = {it["session_id"] for it in client.get("/sessions").json()}
+    assert first not in ids
+    assert new_id in ids
+
+
+def test_new_session_keeps_nonempty_previous(make_client) -> None:
+    client = make_client()
+    first = _new_session(client)
+    client.post(f"/sessions/{first}/messages", json={"message": "hi"})
+
+    response = client.post(f"/sessions?replaces={first}")
+    new_id = response.json()["session_id"]
+
+    ids = {it["session_id"] for it in client.get("/sessions").json()}
+    assert first in ids
+    assert new_id in ids
+
+
 def test_empty_message_is_rejected(make_client) -> None:
     client = make_client()
     session_id = _new_session(client)

@@ -60,6 +60,31 @@ class SessionManager:
         """覆盖写入历史；调用方需持有该会话的锁。"""
         self._store.save(session_id, agent.history)
 
+    def create(self, session_id: str) -> None:
+        """持久化一个空会话，使其立刻出现在会话列表中。
+
+        新建会话后、首个消息尚未产生前，若不落盘，``GET /sessions`` 就看不到它；
+        此时一旦切换到别的会话，就再也回不到这个新会话（看起来“凭空消失”）。
+        这里先写入一条空历史，保证新会话从创建那一刻起就可见、可切换。
+        """
+        self._store.save(session_id, [])
+
+    def discard_if_empty(self, session_id: str) -> bool:
+        """若会话没有任何非 system 消息则删除它，返回是否真的删除。
+
+        用于“新建对话”时顺手清理上一个从未使用过的空会话，避免侧栏堆积多条
+        “未命名对话”。只要会话里出现过用户/助手/工具等消息就一律保留。
+        """
+        try:
+            history = self._store.load(session_id)
+        except Exception:
+            logger.exception("检查会话是否为空时出错：session=%s", session_id)
+            return False
+        if any(getattr(message, "type", None) != "system" for message in history):
+            return False
+        self.delete(session_id)
+        return True
+
     def get_title(self, session_id: str) -> str | None:
         """返回会话标题；未命名或会话不存在时返回 None。"""
         return self._store.get_title(session_id)

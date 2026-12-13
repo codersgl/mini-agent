@@ -42,6 +42,11 @@ export function restoreDraft(sessionId) {
   autoResize();
 }
 
+/* 某会话是否有非空草稿（用于判断“空会话”能否安全清理）。 */
+export function hasDraft(sessionId) {
+  return Boolean((sessionId ? (drafts.get(sessionId) ?? "") : "").trim());
+}
+
 /* 把一段文本并入某会话的草稿；若该会话正在显示且输入框为空，直接回填。 */
 export function appendDraft(sessionId, text) {
   if (!sessionId || !text) {

@@ -5,7 +5,7 @@ import { STORAGE_KEYS } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { readStorage, removeStorage, writeStorage } from "../core/storage.js";
-import { focusInput, restoreDraft, saveDraft } from "../ui/composer.js";
+import { focusInput, hasDraft, restoreDraft, saveDraft } from "../ui/composer.js";
 import { refreshContextUsage, showContextFor } from "../ui/context.js";
 import { refundQueueToSession } from "../ui/queue.js";
 import { showStoredReasoning, syncReasoning } from "../ui/reasoning.js";
@@ -53,8 +53,11 @@ export async function bootstrapSession() {
   }
 }
 
-export async function createNewSession({ greeting = true } = {}) {
-  const response = await api("/sessions", { method: "POST" });
+export async function createNewSession({ greeting = true, replaces = null } = {}) {
+  const path = replaces
+    ? `/sessions?replaces=${encodeURIComponent(replaces)}`
+    : "/sessions";
+  const response = await api(path, { method: "POST" });
   const data = await response.json();
   if (!data || !data.session_id) {
     throw new Error("服务端没有返回 session_id");
@@ -68,6 +71,11 @@ export async function createNewSession({ greeting = true } = {}) {
   clearMessages({ welcome: true });
   restoreDraft(state.sessionId);
   setStatus("online", "本地接口在线");
+
+  // 被替换掉的空会话（若后端确实删除了）清掉它的缓存视图即可。
+  if (replaces && replaces !== state.sessionId) {
+    removeView(replaces);
+  }
 
   await syncReasoning();
   await refreshContextUsage();
@@ -85,9 +93,13 @@ export async function newChat() {
   }
 
   closeSidebar();
+  const previous = state.sessionId;
+  saveDraft(previous);
+  // 上一个会话若是“空会话”（无消息、无草稿），新建时顺带清掉，避免堆积多条
+  // “未命名对话”；是否真的为空由后端判定（有非 system 消息就保留）。
+  const replaces = previous && !hasDraft(previous) ? previous : null;
   try {
-    saveDraft(state.sessionId);
-    await createNewSession();
+    await createNewSession({ replaces });
   } catch (error) {
     markConnectionError(error);
     toast(`创建会话失败：${error.message}`, "error");
@@ -240,14 +252,27 @@ function renderSessionList(sessions) {
   }
   closeSessionMenu();
   list.replaceChildren();
-  if (!Array.isArray(sessions) || sessions.length === 0) {
+
+  const serverList = Array.isArray(sessions)
+    ? sessions.filter((item) => item && item.session_id)
+    : [];
+  const serverIds = new Set(serverList.map((item) => item.session_id));
+
+  // 兜底：当前会话 / 正在生成的会话若服务端暂时没列出（例如刚落盘的空会话），
+  // 本地也补一行，避免切换后“凭空消失”。
+  const extras = [];
+  for (const id of [state.streamSessionId, state.sessionId]) {
+    if (id && !serverIds.has(id) && !extras.some((item) => item.session_id === id)) {
+      extras.push({ session_id: id, title: null, updated_at: null });
+    }
+  }
+
+  const merged = [...extras, ...serverList];
+  if (merged.length === 0) {
     return;
   }
 
-  for (const item of sessions) {
-    if (!item || !item.session_id) {
-      continue;
-    }
+  for (const item of merged) {
     list.append(buildSessionRow(item));
   }
 }

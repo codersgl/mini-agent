@@ -125,9 +125,15 @@ def create_app(
     app.state.sessions = manager
 
     @app.post("/sessions", response_model=SessionInfo, status_code=201)
-    def create_session() -> SessionInfo:
+    def create_session(replaces: str | None = None) -> SessionInfo:
         # 会话按需创建：首次访问（发消息、改设置或查用量）时才恢复历史并构造 Agent。
-        return SessionInfo(session_id=uuid.uuid4().hex)
+        # 但同时立刻落盘一个空会话，保证它从创建起就出现在会话列表里，切换后不会“消失”。
+        session_id = uuid.uuid4().hex
+        manager.create(session_id)
+        # 可选：新建时顺手清理上一个空会话（没有非 system 消息才会被删）。
+        if replaces and replaces != session_id:
+            manager.discard_if_empty(replaces)
+        return SessionInfo(session_id=session_id)
 
     @app.get("/sessions", response_model=list[SessionSummaryInfo])
     def list_sessions() -> list[SessionSummaryInfo]:
