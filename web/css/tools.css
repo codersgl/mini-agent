@@ -1,0 +1,153 @@
+/* Tool calls */
+
+.tool-call {
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.tool-call.is-running {
+  border-left-color: #d8b45a;
+}
+
+.tool-call.is-error {
+  border-left-color: var(--err);
+}
+
+.tool-call.is-missing {
+  border-left-color: var(--line-strong);
+}
+
+.tool-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.tool-head:hover {
+  background: var(--panel-2);
+}
+
+.tool-glyph {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.tool-name {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.tool-elapsed {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.tool-state {
+  padding: 2px 7px;
+  margin-left: auto;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.tool-call.is-running .tool-state {
+  color: #b38b2c;
+  border-color: rgba(179, 139, 44, 0.4);
+}
+
+.tool-call.is-error .tool-state {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 38%, transparent);
+}
+
+.tool-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  transition: transform 0.18s ease;
+}
+
+.tool-call[open] .tool-chevron {
+  transform: rotate(180deg);
+}
+
+.tool-body {
+  padding: 0 12px 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.tool-section {
+  padding-top: 10px;
+}
+
+.tool-label-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+.tool-label {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.tool-output-meta {
+  margin-left: auto;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.tool-params,
+.tool-output {
+  padding: 8px 10px;
+  margin: 0;
+  overflow: auto;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  border-radius: 8px;
+}
+
+.tool-params {
+  max-height: 170px;
+  color: var(--muted);
+  background: var(--panel-2);
+}
+
+.tool-output {
+  max-height: 320px;
+  color: var(--ink);
+}
+
+.tool-call.is-error .tool-output {
+  color: var(--err);
+}
+

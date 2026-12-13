@@ -5,13 +5,18 @@ from mini_agent import (
     ModelConfig,
     OpenAICompatibleModel,
     ProviderConfig,
+    ReasoningChunk,
     TextChunk,
 )
 from mini_agent.tools import default_registry
 
 
-def _chunk(content=None, tool_calls=None):
-    delta = SimpleNamespace(content=content, tool_calls=tool_calls)
+def _chunk(content=None, tool_calls=None, reasoning_content=None):
+    delta = SimpleNamespace(
+        content=content,
+        tool_calls=tool_calls,
+        reasoning_content=reasoning_content,
+    )
     return SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
 
 
@@ -66,6 +71,19 @@ def test_accumulates_text_and_tool_arguments() -> None:
     assert done.message.tool_calls[0].id == "call_1"
     assert done.message.tool_calls[0].tool_name == "echo"
     assert done.message.tool_calls[0].params == {"text": "hi"}
+
+
+def test_extracts_reasoning_content() -> None:
+    chunks = [
+        _chunk(reasoning_content="step 1"),
+        _chunk(reasoning_content="step 2"),
+        _chunk(content="answer"),
+    ]
+    events = list(_model(chunks).stream([]))
+
+    reasoning = [e.text for e in events if isinstance(e, ReasoningChunk)]
+    assert reasoning == ["step 1", "step 2"]
+    assert [e.text for e in events if isinstance(e, TextChunk)] == ["answer"]
 
 
 def test_ignores_chunks_without_choices() -> None:

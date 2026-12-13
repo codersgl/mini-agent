@@ -14,7 +14,7 @@ from openai.types.chat import (
 
 from ..core.config import ModelConfig
 from ..core.messages import AssistantMessage, Context, ToolRequest, ToolResponse
-from ..core.model import MessageDone, ModelEvent, TextChunk
+from ..core.model import MessageDone, ModelEvent, ReasoningChunk, TextChunk
 from ..tools import ToolRegistry
 
 
@@ -70,6 +70,11 @@ class OpenAICompatibleModel:
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
+            reasoning = getattr(delta, "reasoning_content", None) or getattr(
+                delta, "reasoning", None
+            )
+            if isinstance(reasoning, str) and reasoning:
+                yield ReasoningChunk(text=reasoning)
             if delta.content:
                 parts.append(delta.content)
                 yield TextChunk(text=delta.content)

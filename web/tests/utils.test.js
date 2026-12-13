@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  escapeHtml,
+  formatBytes,
+  formatDuration,
+  formatJson,
+} from "../js/core/utils.js";
+
+test("formatDuration", () => {
+  assert.equal(formatDuration(0), "0ms");
+  assert.equal(formatDuration(500), "500ms");
+  assert.equal(formatDuration(1500), "1.5s");
+  assert.equal(formatDuration(65000), "1m 5s");
+  assert.equal(formatDuration(-1), "0s");
+  assert.equal(formatDuration(Infinity), "0s");
+});
+
+test("formatBytes", () => {
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.equal(formatBytes(2 * 1024 * 1024), "2.0 MB");
+});
+
+test("formatJson handles circular values", () => {
+  const value = {};
+  value.self = value;
+  assert.equal(formatJson(value), "[object Object]");
+  assert.equal(formatJson({ a: 1 }), '{\n  "a": 1\n}');
+});
+
+test("escapeHtml", () => {
+  assert.equal(
+    escapeHtml('<a href="x">&'),
+    "&lt;a href=&quot;x&quot;&gt;&amp;",
+  );
+  assert.equal(escapeHtml("'"), "&#39;");
+});

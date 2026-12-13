@@ -10,6 +10,9 @@ wheels/
 .ruff_cache/
 .pytest_cache/
 
+# Node tooling (frontend tests / lint)
+node_modules/
+
 # Virtual environments
 .venv
 

@@ -23,13 +23,20 @@ class TextChunk:
 
 
 @dataclass(kw_only=True)
+class ReasoningChunk:
+    """模型流中的增量思考过程；部分 OpenAI 兼容 provider 会返回。"""
+
+    text: str
+
+
+@dataclass(kw_only=True)
 class MessageDone:
     """模型流结束，携带完整消息。"""
 
     message: AssistantMessage
 
 
-ModelEvent = TextChunk | MessageDone
+ModelEvent = TextChunk | ReasoningChunk | MessageDone
 
 
 @runtime_checkable

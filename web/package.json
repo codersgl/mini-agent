@@ -1,0 +1,14 @@
+{
+  "name": "mini-agent-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-build frontend for mini-agent; Node is used for tests and lint only.",
+  "scripts": {
+    "test": "node --test",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0"
+  }
+}

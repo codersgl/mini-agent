@@ -1,0 +1,301 @@
+/* 消息气泡的 DOM 构建，以及流式文本/思考过程的增量更新。 */
+
+import { ASSISTANT_AVATAR, QUICK_PROMPTS } from "../core/config.js";
+import { els } from "../core/dom.js";
+import { escapeHtml, formatDuration } from "../core/utils.js";
+import { isNearBottom, scrollToBottom } from "../ui/scroll.js";
+import { renderMarkdown } from "./markdown.js";
+
+export function appendUserMessage(content) {
+  const article = document.createElement("article");
+  article.className = "message user";
+
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = content;
+
+  article.append(bubble);
+  els.messages.append(article);
+}
+
+export function createAssistantMessage() {
+  const article = document.createElement("article");
+  article.className = "message assistant is-streaming";
+  article.innerHTML = `
+    <div class="avatar" aria-hidden="true">${ASSISTANT_AVATAR}</div>
+    <div class="bubble">
+      <details class="reasoning" hidden>
+        <summary class="reasoning-head">
+          <span class="reasoning-icon" aria-hidden="true">✦</span>
+          <span class="reasoning-title">思考过程</span>
+          <span class="reasoning-state">思考中</span>
+          <svg class="reasoning-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </summary>
+        <div class="reasoning-body md"></div>
+      </details>
+      <div class="answer md">
+        <span class="thinking" aria-label="正在思考"><i></i><i></i><i></i><span class="thinking-label">思考中</span></span>
+      </div>
+    </div>`;
+  els.messages.append(article);
+  return article;
+}
+
+export function beginAssistant(ctx) {
+  stopThinking(ctx);
+  cancelAnswerRender(ctx);
+  cancelReasoningRender(ctx);
+  ctx.current = createAssistantMessage();
+  ctx.currentText = "";
+  ctx.reasoningText = "";
+  ctx.lastAnswerRender = 0;
+  ctx.lastReasoningRender = 0;
+  ctx.startedAt = performance.now();
+  ctx.reasoningStartedAt = 0;
+  ctx.thinkingTimer = window.setInterval(() => {
+    const label = ctx.current?.querySelector(".thinking-label");
+    if (!label) {
+      stopThinking(ctx);
+      return;
+    }
+    label.textContent = `思考中 ${formatDuration(
+      performance.now() - ctx.startedAt,
+    )}`;
+  }, 120);
+  return ctx.current;
+}
+
+export function stopThinking(ctx) {
+  if (ctx.thinkingTimer) {
+    window.clearInterval(ctx.thinkingTimer);
+    ctx.thinkingTimer = null;
+  }
+}
+
+export function appendText(ctx, text) {
+  if (!text) {
+    return;
+  }
+
+  const stick = isNearBottom();
+  if (!ctx.current) {
+    beginAssistant(ctx);
+  }
+
+  stopThinking(ctx);
+  ctx.currentText += text;
+  finalizeReasoning(ctx);
+  ctx.sawText = true;
+  scheduleAnswerRender(ctx);
+
+  if (stick) {
+    scrollToBottom();
+  }
+}
+
+export function appendReasoning(ctx, text) {
+  if (!text) {
+    return;
+  }
+
+  const stick = isNearBottom();
+  if (!ctx.current) {
+    beginAssistant(ctx);
+  }
+
+  stopThinking(ctx);
+  ctx.current.querySelector(".answer .thinking")?.remove();
+  ctx.reasoningText += text;
+  if (!ctx.reasoningStartedAt) {
+    ctx.reasoningStartedAt = performance.now();
+  }
+
+  const panel = ctx.current.querySelector(".reasoning");
+  panel.hidden = false;
+  panel.open = true;
+  panel.classList.add("is-live");
+  panel.querySelector(".reasoning-state").textContent = "思考中";
+  scheduleReasoningRender(ctx);
+
+  if (stick) {
+    scrollToBottom();
+  }
+}
+
+export function finalizeReasoning(ctx, { collapse = false } = {}) {
+  const panel = ctx.current?.querySelector(".reasoning");
+  if (!panel || panel.hidden || panel.classList.contains("is-done")) {
+    return;
+  }
+
+  flushReasoningRender(ctx);
+
+  const elapsed =
+    performance.now() - (ctx.reasoningStartedAt || ctx.startedAt);
+  const text = ctx.reasoningText.trim();
+
+  panel.classList.remove("is-live");
+  panel.classList.add("is-done");
+  panel.querySelector(".reasoning-state").textContent = `已思考 ${formatDuration(
+    elapsed,
+  )}`;
+
+  if (collapse || text.length > 220) {
+    panel.open = false;
+  }
+}
+
+/* 用节流合并高频 delta，避免每个增量都整段重渲染（约 12 次/秒上限）。 */
+const RENDER_INTERVAL_MS = 80;
+
+function scheduleAnswerRender(ctx) {
+  if (ctx.renderTimer) {
+    return;
+  }
+  const wait = Math.max(
+    0,
+    RENDER_INTERVAL_MS - (performance.now() - ctx.lastAnswerRender),
+  );
+  ctx.renderTimer = window.setTimeout(() => {
+    ctx.renderTimer = 0;
+    ctx.lastAnswerRender = performance.now();
+    renderAnswer(ctx);
+  }, wait);
+}
+
+export function flushAnswerRender(ctx) {
+  cancelAnswerRender(ctx);
+  ctx.lastAnswerRender = performance.now();
+  renderAnswer(ctx);
+}
+
+function cancelAnswerRender(ctx) {
+  if (ctx.renderTimer) {
+    window.clearTimeout(ctx.renderTimer);
+    ctx.renderTimer = 0;
+  }
+}
+
+function renderAnswer(ctx) {
+  const answer = ctx.current?.querySelector(".answer");
+  if (!answer) {
+    return;
+  }
+  answer.innerHTML = renderMarkdown(ctx.currentText);
+}
+
+function scheduleReasoningRender(ctx) {
+  if (ctx.reasoningTimer) {
+    return;
+  }
+  const wait = Math.max(
+    0,
+    RENDER_INTERVAL_MS - (performance.now() - ctx.lastReasoningRender),
+  );
+  ctx.reasoningTimer = window.setTimeout(() => {
+    ctx.reasoningTimer = 0;
+    ctx.lastReasoningRender = performance.now();
+    renderReasoning(ctx);
+  }, wait);
+}
+
+function flushReasoningRender(ctx) {
+  if (ctx.reasoningTimer) {
+    window.clearTimeout(ctx.reasoningTimer);
+    ctx.reasoningTimer = 0;
+  }
+  ctx.lastReasoningRender = performance.now();
+  renderReasoning(ctx);
+}
+
+function cancelReasoningRender(ctx) {
+  if (ctx.reasoningTimer) {
+    window.clearTimeout(ctx.reasoningTimer);
+    ctx.reasoningTimer = 0;
+  }
+}
+
+function renderReasoning(ctx) {
+  const body = ctx.current?.querySelector(".reasoning-body");
+  if (!body) {
+    return;
+  }
+  body.innerHTML = renderMarkdown(ctx.reasoningText);
+}
+
+export function appendStoppedNote(ctx) {
+  const answer = ctx.current?.querySelector(".answer");
+  if (!answer) {
+    return;
+  }
+  const note = document.createElement("p");
+  note.className = "notice";
+  note.textContent = "已停止生成";
+  answer.append(note);
+}
+
+export function appendAssistantStatic(content) {
+  const article = createAssistantMessage();
+  article.classList.remove("is-streaming");
+  article.querySelector(".answer").innerHTML = renderMarkdown(content);
+}
+
+export function appendAssistantNotice(text) {
+  const article = createAssistantMessage();
+  article.classList.remove("is-streaming");
+  article.querySelector(".answer").innerHTML = `<p class="notice">${escapeHtml(
+    text,
+  )}</p>`;
+}
+
+export function appendErrorBlock(detail) {
+  const article = document.createElement("article");
+  article.className = "message assistant error";
+  article.innerHTML = `
+    <div class="avatar" aria-hidden="true">!</div>
+    <div class="bubble">
+      <div class="error-title">请求失败</div>
+      <div class="error-detail"></div>
+    </div>`;
+  article.querySelector(".error-detail").textContent = detail || "未知错误";
+  els.messages.append(article);
+  scrollToBottom();
+}
+
+export function clearMessages({ welcome = false } = {}) {
+  els.messages.replaceChildren();
+  if (welcome) {
+    showWelcome();
+  }
+}
+
+export function showWelcome() {
+  const fragment = els.welcomeTemplate.content.cloneNode(true);
+  const grid = fragment.querySelector(".welcome-grid");
+  if (grid) {
+    for (const prompt of QUICK_PROMPTS) {
+      grid.append(createWelcomeCard(prompt));
+    }
+  }
+  els.messages.append(fragment);
+}
+
+function createWelcomeCard(prompt) {
+  const card = document.createElement("button");
+  card.className = "welcome-card";
+  card.type = "button";
+  card.dataset.prompt = prompt.prompt;
+
+  const index = document.createElement("span");
+  index.className = "card-index";
+  index.textContent = prompt.cardIndex;
+
+  const title = document.createElement("strong");
+  title.textContent = prompt.cardTitle;
+
+  const body = document.createElement("span");
+  body.textContent = prompt.cardBody;
+
+  card.append(index, title, body);
+  return card;
+}

@@ -1,0 +1,60 @@
+/* ------------------------------------------------------------------ */
+/* Toasts, scrim, misc                                                 */
+/* ------------------------------------------------------------------ */
+
+.toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(340px, calc(100vw - 40px));
+  pointer-events: none;
+}
+
+.toast {
+  padding: 10px 14px;
+  color: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.4;
+  background: var(--ink);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  animation: toast-in 0.22s ease-out;
+}
+
+.toast.error {
+  color: #fff;
+  background: var(--err);
+}
+
+.toast.leaving {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  background: rgba(8, 10, 7, 0.5);
+  opacity: 0;
+  backdrop-filter: blur(2px);
+  transition: opacity 0.2s ease;
+}
+
+.scrim.visible {
+  pointer-events: auto;
+  opacity: 1;
+}
+
+noscript {
+  display: block;
+  padding: 24px;
+  font-family: var(--sans);
+}
+

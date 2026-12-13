@@ -18,8 +18,8 @@
 | --- | --- |
 | `agent.py` | `Agent`：`run` / `run_stream` / `reset` |
 | `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse` |
-| `model.py` | `ChatModel` / `StreamingChatModel` 端口、`TextChunk` / `MessageDone` |
-| `events.py` | `TextDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
+| `model.py` | `ChatModel` / `StreamingChatModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
+| `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
 | `history.py` | `HistoryStore` 端口 + `InMemoryHistoryStore` |
 | `config.py` | TOML 加载、合并与环境变量覆盖 |
 | `errors.py` | `MiniAgentError` / `ConfigError` / `MaxStepsExceeded` |
@@ -62,9 +62,13 @@
 | `type` | 字段 | 说明 |
 | --- | --- | --- |
 | `text` | `text` | 增量文本，拼接后即完整回复 |
+| `reasoning` | `text` | 增量思考过程；不写入最终回复，也不持久化 |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
 | `done` | `message` | 一轮结束，携带完整 assistant 消息 |
+
+`ReasoningDelta` 只在 provider 返回 `reasoning_content`（DeepSeek 等）时出现，
+用于展示思考过程；它不会进入 `AssistantMessage.content` 或历史。
 
 `RunEvent.to_dict()` 可直接 JSON 化。Web 层额外定义了 `error` 事件，不属于核心事件。
 

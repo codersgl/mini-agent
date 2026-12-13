@@ -8,6 +8,8 @@ from mini_agent import (
     AssistantMessage,
     MaxStepsExceeded,
     MessageDone,
+    ReasoningChunk,
+    ReasoningDelta,
     RunFinished,
     TextChunk,
     TextDelta,
@@ -43,6 +45,31 @@ def _agent(model, max_step: int = 4) -> Agent:
         tools=default_registry(),
         config=AgentConfig(max_step=max_step, system_prompt="test"),
     )
+
+
+def test_reasoning_deltas_are_emitted_before_text() -> None:
+    model = ScriptedStreamModel(
+        [
+            ReasoningChunk(text="think"),
+            ReasoningChunk(text="ing"),
+            TextChunk(text="answer"),
+            MessageDone(message=AssistantMessage(content="answer")),
+        ]
+    )
+
+    events = list(_agent(model).run_stream("hi"))
+
+    assert [type(event) for event in events] == [
+        ReasoningDelta,
+        ReasoningDelta,
+        TextDelta,
+        RunFinished,
+    ]
+    reasoning = "".join(
+        e.text for e in events if isinstance(e, ReasoningDelta)
+    )
+    assert reasoning == "thinking"
+    assert events[-1].message.content == "answer"
 
 
 def test_text_deltas_then_done() -> None:

@@ -15,6 +15,7 @@ from .core.config import (
 )
 from .core.errors import ConfigError, MaxStepsExceeded, MiniAgentError
 from .core.events import (
+    ReasoningDelta,
     RunEvent,
     RunFinished,
     TextDelta,
@@ -33,6 +34,7 @@ from .core.messages import (
 from .core.model import (
     ChatModel,
     MessageDone,
+    ReasoningChunk,
     StreamingChatModel,
     TextChunk,
 )
@@ -56,6 +58,8 @@ __all__ = [
     "ModelConfig",
     "OpenAICompatibleModel",
     "ProviderConfig",
+    "ReasoningChunk",
+    "ReasoningDelta",
     "RunEvent",
     "RunFinished",
     "Settings",

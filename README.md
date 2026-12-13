@@ -8,7 +8,7 @@
 - 可插拔模型：内置 OpenAI 兼容适配器，可替换为其他 provider。
 - 内置文件、搜索与 Shell 工具，支持自行扩展。
 - 会话历史可持久化到 SQLite，支持跨进程与刷新恢复。
-- 零构建 Web 前端，支持流式输出。
+- 零构建 Web 前端，支持流式输出、Markdown 渲染、思考过程与工具调用时间线，可随时停止生成。
 
 ## 快速开始
 
@@ -70,7 +70,7 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
 ```text
 mini-agent/
 ├── src/mini_agent/     # Python 包：核心、适配器、工具与入口
-├── web/                # 零构建静态前端
+├── web/                # 零构建静态前端（Node 仅用于测试与 lint）
 ├── desktop/            # 桌面壳预留
 ├── tests/              # 不依赖网络的单元测试
 ├── config.toml         # 默认配置
@@ -83,6 +83,15 @@ mini-agent/
 ```bash
 uv sync --extra dev --extra web
 uv run pytest -v
+```
+
+前端（可选）仍为零构建，Node.js 只用于开发期的测试与 lint：
+
+```bash
+cd web
+npm install     # 安装 ESLint
+npm test        # node:test，零依赖
+npm run lint
 ```
 
 ## 更多文档

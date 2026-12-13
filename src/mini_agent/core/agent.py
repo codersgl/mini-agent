@@ -8,6 +8,7 @@ from ..tools import ToolRegistry
 from .config import AgentConfig
 from .errors import MaxStepsExceeded
 from .events import (
+    ReasoningDelta,
     RunEvent,
     RunFinished,
     TextDelta,
@@ -22,7 +23,13 @@ from .messages import (
     ToolResponse,
     UserMessage,
 )
-from .model import ChatModel, MessageDone, StreamingChatModel, TextChunk
+from .model import (
+    ChatModel,
+    MessageDone,
+    ReasoningChunk,
+    StreamingChatModel,
+    TextChunk,
+)
 
 
 class Agent:
@@ -78,6 +85,9 @@ class Agent:
                     if isinstance(chunk, TextChunk):
                         if chunk.text:
                             yield TextDelta(text=chunk.text)
+                    elif isinstance(chunk, ReasoningChunk):
+                        if chunk.text:
+                            yield ReasoningDelta(text=chunk.text)
                     elif isinstance(chunk, MessageDone):
                         response = chunk.message
             else:

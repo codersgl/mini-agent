@@ -36,10 +36,14 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `type` | 字段 | 说明 |
 | --- | --- | --- |
 | `text` | `text` | 增量文本 |
+| `reasoning` | `text` | 增量思考过程（provider 支持时） |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
 | `done` | `message` | 本轮结束 |
 | `error` | `detail` | 开始推送后出错 |
+
+`reasoning` 事件仅在 provider 返回 `reasoning_content`（如 DeepSeek）时出现；
+它只用于前端展示，不写入 `AssistantMessage.content` 或历史存储。
 
 ## 会话模型
 

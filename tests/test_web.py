@@ -221,7 +221,7 @@ def test_serves_static_frontend(tmp_path: Path) -> None:
     assert index.headers["content-type"].startswith("text/html")
     assert 'id="messages"' in index.text
 
-    script = client.get("/app.js")
+    script = client.get("/js/main.js")
     assert script.status_code == 200
     assert "javascript" in script.headers["content-type"]
 

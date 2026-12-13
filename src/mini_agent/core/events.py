@@ -30,6 +30,17 @@ class TextDelta(RunEvent):
 
 
 @dataclass(kw_only=True)
+class ReasoningDelta(RunEvent):
+    """模型输出的增量思考过程，不写入最终回复。"""
+
+    type: str = field(init=False, default="reasoning")
+    text: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"type": self.type, "text": self.text}
+
+
+@dataclass(kw_only=True)
 class ToolCallStarted(RunEvent):
     """开始执行一次工具调用。"""
 

@@ -9,8 +9,17 @@
       content="mini-agent 本地 Web 控制台：与工具型 Agent 对话，实时查看每一次工具调用。"
     />
     <title>mini-agent · console</title>
-    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/sidebar.css" />
+    <link rel="stylesheet" href="css/chat.css" />
+    <link rel="stylesheet" href="css/messages.css" />
+    <link rel="stylesheet" href="css/markdown.css" />
+    <link rel="stylesheet" href="css/tools.css" />
+    <link rel="stylesheet" href="css/welcome.css" />
+    <link rel="stylesheet" href="css/composer.css" />
+    <link rel="stylesheet" href="css/overlays.css" />
+    <link rel="stylesheet" href="css/responsive.css" />
     <script>
       (() => {
         try {
@@ -53,15 +62,7 @@
 
         <section class="quick-start" aria-labelledby="quickLabel">
           <div class="section-label" id="quickLabel">试试这些</div>
-          <button class="quick-prompt" type="button" data-prompt="用 bash 看一下当前目录里有哪些文件">
-            <span>查看当前目录</span><span aria-hidden="true">↗</span>
-          </button>
-          <button class="quick-prompt" type="button" data-prompt="读取 README.md，用三句话总结这个项目">
-            <span>总结 README.md</span><span aria-hidden="true">↗</span>
-          </button>
-          <button class="quick-prompt" type="button" data-prompt="搜索项目里的 TODO 和 FIXME，并列出文件和行号">
-            <span>搜索 TODO</span><span aria-hidden="true">↗</span>
-          </button>
+          <div class="quick-prompts" id="quickPrompts"></div>
         </section>
 
         <div class="sidebar-footer">
@@ -115,7 +116,7 @@
           </div>
         </header>
 
-        <div class="messages" id="messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+        <div class="messages" id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
 
         <div class="composer-wrap">
           <form class="composer" id="composer" autocomplete="off">
@@ -133,6 +134,11 @@
               </svg>
               <span class="spinner" aria-hidden="true"></span>
             </button>
+            <button id="stop" class="send-button stop-button" type="button" aria-label="停止生成" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
+              </svg>
+            </button>
           </form>
           <div class="composer-meta">
             <span><span class="key">Enter</span> 发送 · <span class="key">Shift</span> + <span class="key">Enter</span> 换行</span>
@@ -143,6 +149,7 @@
     </div>
 
     <div class="toast-stack" id="toasts" aria-live="polite"></div>
+    <div id="srStatus" class="visually-hidden" role="status" aria-live="polite"></div>
 
     <template id="welcomeTemplate">
       <section class="welcome">
@@ -152,23 +159,7 @@
           这是一个运行在本机的工具型 Agent。它可以读写文件、搜索代码、执行 shell，
           并把每一步实时展示出来。先从一个具体的小任务开始。
         </p>
-        <div class="welcome-grid">
-          <button class="welcome-card" type="button" data-prompt="用 bash 看一下当前目录里有哪些文件，并总结项目结构">
-            <span class="card-index">01</span>
-            <strong>看看项目结构</strong>
-            <span>列出当前目录并总结这个仓库。</span>
-          </button>
-          <button class="welcome-card" type="button" data-prompt="读取 README.md，用三句话总结这个项目">
-            <span class="card-index">02</span>
-            <strong>总结 README</strong>
-            <span>让 Agent 阅读文档并提炼重点。</span>
-          </button>
-          <button class="welcome-card" type="button" data-prompt="搜索项目里的 TODO 和 FIXME，并列出文件和行号">
-            <span class="card-index">03</span>
-            <strong>搜索 TODO</strong>
-            <span>用 grep 找出待办与遗留问题。</span>
-          </button>
-        </div>
+        <div class="welcome-grid"></div>
         <div class="welcome-note">
           <span class="status-dot online"></span>
           所有请求只发送到本地 <code>127.0.0.1</code>
@@ -177,6 +168,6 @@
     </template>
 
     <noscript>需要启用 JavaScript 才能使用 mini-agent Web 控制台。</noscript>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="js/main.js"></script>
   </body>
 </html>
