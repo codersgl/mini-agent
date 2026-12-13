@@ -13,6 +13,6 @@ max_retries = 2
 [agent]
 provider = "deepseek"
 model = "deepseek-flash"
-max_step = 8
+max_step = 30
 # 启动目录下的 AGENTS.md 会追加到该基础提示词之后
 system_prompt = "You are a helpful assistant."
