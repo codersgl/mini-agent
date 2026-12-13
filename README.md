@@ -18,29 +18,58 @@
   接近上限时提示，可一键压缩。
 - 斜杠命令：`/compact` 压缩上下文、`/context` 查看用量、`/reset` 清空、`/help`。
 
-## 快速开始
+## 安装与快速开始
 
-需要 Python 3.13+ 与 [uv](https://docs.astral.sh/uv/)。
+需要 Python 3.13+。
+
+本项目是一个标准的可安装包（PEP 517 / hatchling）。默认配置与 Zero-build Web 前端
+都已随包分发，因此**无需克隆仓库**即可安装使用。
+
+### 方式一：直接安装（推荐，不用克隆）
 
 ```bash
-uv sync
-cp .env.example .env        # 填入 DEEPSEEK_API_KEY 或 OPENAI_API_KEY
-uv run mini-agent "用 echo 重复：hello"
-uv run mini-agent           # 交互模式；/help 查看命令，exit/quit 退出
+# 独立命令行工具：装进由 uv 管理的隔离环境
+uv tool install "mini-agent[web]"
+
+# 或安装进已有虚拟环境
+pip install "mini-agent[web]"
+
+# 尚未发布到 PyPI 时，可直接从 git 仓库安装
+uv tool install "mini-agent[web] @ git+https://example.com/your-org/mini-agent.git"
+# 也可先构建本地 wheel 再安装：uv build && pip install "dist/mini_agent-*.whl[web]"
 ```
 
-Web 控制台（可选依赖）：
+安装后准备好密钥即可运行（默认配置会读取这些环境变量）：
 
 ```bash
-uv sync --extra web
-uv run mini-agent-web       # http://127.0.0.1:8000
+export DEEPSEEK_API_KEY=sk-...      # 或 export OPENAI_API_KEY=sk-...
+mini-agent "用 echo 重复：hello"     # 单轮提问
+mini-agent                          # 交互模式；/help 查看命令，exit/quit 退出
+mini-agent-web                      # Web 控制台：http://127.0.0.1:8000
+```
+
+安装包里自带默认配置（`mini_agent/default_config.toml`）与内置前端，所以无需先手动
+创建 `config.toml` 或 `web/` 目录。需要自定义 provider / 模型 / 提示词时，只需在
+当前目录放一个 `config.toml`（或 `config.local.toml`）覆盖，或用 `--config` /
+`MINI_AGENT_CONFIG` 指定，详见下文「配置」。
+
+### 方式二：从源码开发
+
+```bash
+git clone <repo> && cd mini-agent
+uv sync --extra web --extra dev
+cp .env.example .env                # 填入 DEEPSEEK_API_KEY 或 OPENAI_API_KEY
+uv run mini-agent "用 echo 重复：hello"
+uv run mini-agent-web               # http://127.0.0.1:8000
 ```
 
 ## 配置
 
 默认先读当前目录 `config.toml`，再用可选的 `config.local.toml` 覆盖（后者已
 gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFIG` 会改为只读
-指定文件；`.env` 在启动时加载。
+指定文件；`.env` 在启动时加载。若当前目录这两份配置都不存在（例如刚 `pip install`
+完、在空目录里运行），则回退到随包分发的默认配置
+`mini_agent/default_config.toml`，其内容与仓库根的 `config.toml` 一致。
 
 启动目录下的 `AGENTS.md`（若存在）会作为项目级指令追加到基础 `system_prompt`
 之后，用于给 Agent 提供项目约定。
@@ -98,10 +127,15 @@ mini-agent/
 ├── web/                # 零构建静态前端（Node 仅用于测试与 lint）
 ├── desktop/            # 桌面壳预留
 ├── tests/              # 不依赖网络的单元测试
-├── config.toml         # 默认配置
+├── config.toml         # 默认配置（构建时会作为 default_config.toml 打进 wheel）
 ├── config.local.toml   # 可选本地覆盖（gitignore）
 └── pyproject.toml
 ```
+
+> 构建 wheel 时，`web/` 会被打进 `mini_agent/interfaces/web/static/`、`config.toml`
+> 会被打进 `mini_agent/default_config.toml`（见 `pyproject.toml` 的
+> `force-include`）。运行时由 `interfaces/web/app.py` 与 `core/config.py` 自动定位：
+> 源码检出时用仓库根的 `web/` 与 `config.toml`，安装后则用包内的对应副本。
 
 ## 开发
 
@@ -118,6 +152,24 @@ npm install     # 安装 ESLint
 npm test        # node:test，零依赖
 npm run lint
 ```
+
+## 打包与发布
+
+```bash
+uv build                    # 生成 sdist 与 wheel 到 dist/
+uv publish                  # 发布到 PyPI（需先配置凭据）
+```
+
+wheel 自带前端与默认配置，发布后用户 `pip install mini-agent[web]` 即可直接使用，
+无需克隆仓库。可用下面的方式验证打包产物是否完整：
+
+```bash
+uv build
+python -c "import zipfile,glob; z=zipfile.ZipFile(sorted(glob.glob('dist/*.whl'))[-1]); \
+print(any('/static/index.html' in n for n in z.namelist()), \
+      any(n.endswith('default_config.toml') for n in z.namelist()))"
+```
+
 
 ## 更多文档
 

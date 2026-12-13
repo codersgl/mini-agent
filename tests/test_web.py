@@ -269,6 +269,31 @@ def test_serves_static_frontend(tmp_path: Path) -> None:
     assert client.post("/sessions").status_code == 201
 
 
+def test_default_static_dir_is_auto_detected() -> None:
+    from mini_agent.interfaces.web.app import default_static_dir
+
+    resolved = default_static_dir()
+    assert resolved is not None
+    assert (resolved / "index.html").is_file()
+    assert (resolved / "js" / "main.js").is_file()
+
+
+def test_create_app_serves_frontend_without_explicit_static_dir(
+    tmp_path: Path,
+) -> None:
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        factory=_factory(EchoModel()),
+    )
+    # 不传 static_dir：应自动定位内置/仓库内的前端并挂载。
+    client = TestClient(create_app(manager))
+
+    index = client.get("/")
+    assert index.status_code == 200
+    assert 'id="messages"' in index.text
+    assert client.post("/sessions").status_code == 201
+
+
 def test_context_endpoint_reports_usage(make_client) -> None:
     client = make_client()
     session_id = _new_session(client)

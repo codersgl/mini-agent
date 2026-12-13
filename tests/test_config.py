@@ -246,3 +246,37 @@ def test_context_window_explicit_flag(tmp_path: Path) -> None:
 
     omitted = CONFIG.replace("context_window = 32000\n", "")
     assert load_settings(_write_config(tmp_path, omitted)).context_window_explicit is False
+
+
+def test_falls_back_to_bundled_default_config(
+    config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 模拟 `pip install` 后的情况：当前目录没有 config，但包内带默认配置。
+    bundled = config_dir / "default_config.toml"
+    bundled.write_text(CONFIG, encoding="utf-8")
+    monkeypatch.setattr(
+        "mini_agent.core.config._bundled_default_config", lambda: bundled
+    )
+
+    settings = load_settings()
+
+    assert settings.model.model_name == "test-model"
+
+
+def test_user_config_wins_over_bundled_default(
+    config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundled = config_dir / "default_config.toml"
+    bundled.write_text(
+        CONFIG.replace('model = "test-model"', 'model = "bundled-model"'),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "mini_agent.core.config._bundled_default_config", lambda: bundled
+    )
+    (config_dir / "config.toml").write_text(CONFIG, encoding="utf-8")
+
+    settings = load_settings()
+
+    assert settings.model.model_name == "test-model"
+

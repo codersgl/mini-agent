@@ -84,8 +84,11 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 
 ## 前端
 
-`create_app(static_dir=Path("web"))` 在目录存在时把仓库根目录的 `web/` 挂到 `/`，
-与 API 共用端口。前端为零构建原生 HTML/CSS/JS，见
+`create_app()` 默认通过 `default_static_dir()` 自动定位前端目录：优先使用随 wheel
+打包到包内的 `static/`（`pip install` 后），其次回退到仓库根的 `web/`（源码检出）。
+找到后把它挂到 `/`，与 API 共用端口；也可显式传入 `static_dir=` 覆盖，或传
+`static_dir=None` 关闭挂载（仅提供 API）。`mini-agent-web --static-dir <dir>` 亦可
+覆盖。前端为零构建原生 HTML/CSS/JS，见
 [web/README](../../../../web/README.md)。
 
 ## 测试

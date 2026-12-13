@@ -74,13 +74,48 @@ class CompactResponse(BaseModel):
     messages: list[dict[str, Any]]
 
 
+class _AutoStatic:
+    """哨兵：表示「未显式指定 ``static_dir``，自动定位内置前端目录」。"""
+
+
+_AUTO_STATIC = _AutoStatic()
+
+
+def default_static_dir() -> Path | None:
+    """定位内置前端目录。
+
+    优先级：
+    1. 随 wheel 打包、位于本模块旁的 ``static/``（``pip install`` 后的情况）；
+    2. 开发仓库根目录的 ``web/``（源码检出 / editable 安装）；
+    3. 当前工作目录下的 ``web/``（兼容旧行为）。
+
+    都找不到时返回 ``None``：此时只提供 API，不挂载前端。
+    """
+    module_dir = Path(__file__).resolve().parent
+    candidates = [module_dir / "static"]
+    # 开发布局：.../src/mini_agent/interfaces/web/app.py -> <repo>/web
+    try:
+        candidates.append(module_dir.parents[3] / "web")
+    except IndexError:
+        pass
+    candidates.append(Path.cwd() / "web")
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
 def create_app(
     manager: SessionManager | None = None,
     *,
     db_path: str | Path = "sessions.db",
-    static_dir: str | Path | None = Path("web"),
+    static_dir: str | Path | None | _AutoStatic = _AUTO_STATIC,
 ) -> FastAPI:
-    """构建应用；``manager`` 可由测试注入（配合假模型，避免真实请求）。"""
+    """构建应用；``manager`` 可由测试注入（配合假模型，避免真实请求）。
+
+    ``static_dir`` 省略时自动定位内置前端（见 :func:`default_static_dir`）；
+    显式传入 ``None`` 可关闭静态挂载（仅 API）。
+    """
     app = FastAPI(title="mini-agent", version="0.1.0")
     if manager is None:
         manager = SessionManager(
@@ -251,10 +286,14 @@ def create_app(
         if not manager.delete(session_id):
             raise HTTPException(status_code=404, detail="会话不存在")
 
-    if static_dir is not None:
+    if static_dir is _AUTO_STATIC:
+        directory = default_static_dir()
+    elif static_dir is not None:
         directory = Path(static_dir)
-        if directory.is_dir():
-            app.mount("/", StaticFiles(directory=directory, html=True), name="web")
+    else:
+        directory = None
+    if directory is not None and directory.is_dir():
+        app.mount("/", StaticFiles(directory=directory, html=True), name="web")
 
     return app
 

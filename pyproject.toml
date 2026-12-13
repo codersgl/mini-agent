@@ -30,6 +30,27 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/mini_agent"]
 
+# 把零构建前端与默认配置一并打进 wheel，`pip install` 后即可直接使用，
+# 无需克隆仓库。运行时由 interfaces/web/app.py 与 core/config.py 动态定位这些
+# 资源（安装在 site-packages 内时也能找到）。
+[tool.hatch.build.targets.wheel.force-include]
+"web/index.html" = "mini_agent/interfaces/web/static/index.html"
+"web/css" = "mini_agent/interfaces/web/static/css"
+"web/js" = "mini_agent/interfaces/web/static/js"
+"web/assets" = "mini_agent/interfaces/web/static/assets"
+"config.toml" = "mini_agent/default_config.toml"
+
+# 保证从 sdist 重建 wheel 时前端与默认配置仍在包里。
+[tool.hatch.build.targets.sdist]
+include = [
+    "src",
+    "web",
+    "tests",
+    "config.toml",
+    "README.md",
+    "pyproject.toml",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

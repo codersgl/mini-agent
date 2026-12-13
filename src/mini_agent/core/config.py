@@ -111,10 +111,22 @@ class Settings:
     context_window_explicit: bool = False
 
 
+def _bundled_default_config() -> Path | None:
+    """返回随包分发的默认配置（``pip install`` 后可用）。
+
+    源码检出 / editable 安装时该文件不存在（仓库根直接放 ``config.toml``），
+    此时返回 ``None``，仍按当前目录查找用户配置。
+    """
+    candidate = Path(__file__).resolve().parent.parent / "default_config.toml"
+    return candidate if candidate.is_file() else None
+
+
 def resolve_config_paths(path: str | Path | None = None) -> list[Path]:
-    """按「显式参数 > 环境变量 > 当前目录」定位配置，返回按优先级排列的文件。
+    """按「显式参数 > 环境变量 > 当前目录 > 包内默认」定位配置。
 
     默认先读 config.toml，再用 config.local.toml 覆盖（后者通常被 gitignore）。
+    若当前目录没有任何用户配置，则回退到随包分发的默认配置，使 ``pip install``
+    后无需先手写配置文件即可运行。
     """
     if path is not None:
         return [Path(path)]
@@ -122,7 +134,12 @@ def resolve_config_paths(path: str | Path | None = None) -> list[Path]:
         return [Path(env_path)]
 
     base = Path.cwd()
-    return [base / DEFAULT_CONFIG_FILENAME, base / LOCAL_CONFIG_FILENAME]
+    cwd_paths = [base / DEFAULT_CONFIG_FILENAME, base / LOCAL_CONFIG_FILENAME]
+    if any(candidate.exists() for candidate in cwd_paths):
+        return cwd_paths
+    if bundled := _bundled_default_config():
+        return [bundled]
+    return cwd_paths
 
 
 def load_agents_prompt(directory: Path | None = None) -> str | None:

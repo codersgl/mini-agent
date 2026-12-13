@@ -35,6 +35,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="配置文件路径（默认依次读取 ./config.toml 和 ./config.local.toml）",
     )
+    parser.add_argument(
+        "--static-dir",
+        type=Path,
+        default=None,
+        help="前端静态目录；默认自动使用内置前端（打包在包内）",
+    )
     args = parser.parse_args(argv)
 
     load_dotenv()
@@ -47,7 +53,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    uvicorn.run(create_app(manager), host=args.host, port=args.port)
+    app = (
+        create_app(manager, static_dir=args.static_dir)
+        if args.static_dir is not None
+        else create_app(manager)
+    )
+    uvicorn.run(app, host=args.host, port=args.port)
     return 0
 
 
