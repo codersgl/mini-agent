@@ -483,3 +483,26 @@ def test_set_title_on_unknown_session_returns_404(make_client) -> None:
     # 不应因此冒出幽灵会话。
     listing = client.get("/sessions").json()
     assert all(item["session_id"] != "does-not-exist" for item in listing)
+
+
+def test_delete_session_removes_it(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    response = client.delete(f"/sessions/{session_id}")
+
+    assert response.status_code == 204
+    listing = client.get("/sessions").json()
+    assert all(item["session_id"] != session_id for item in listing)
+    # 删除后再次访问应按全新会话恢复（仅 system 消息）。
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    assert [m["type"] for m in history] == ["system"]
+
+
+def test_delete_unknown_session_returns_404(make_client) -> None:
+    client = make_client()
+
+    response = client.delete("/sessions/does-not-exist")
+
+    assert response.status_code == 404

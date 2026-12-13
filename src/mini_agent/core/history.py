@@ -50,6 +50,10 @@ class HistoryStore(Protocol):
         """按最近更新时间倒序列出所有会话的简要信息。"""
         ...
 
+    def delete(self, session_id: str) -> None:
+        """删除会话的历史与元数据；会话不存在时为无操作。"""
+        ...
+
 
 class InMemoryHistoryStore:
     """进程内实现；进程退出即丢失，用于默认行为与测试。"""
@@ -82,3 +86,7 @@ class InMemoryHistoryStore:
             SessionSummary(session_id=sid, title=self._titles.get(sid))
             for sid in ids
         ]
+
+    def delete(self, session_id: str) -> None:
+        self._sessions.pop(session_id, None)
+        self._titles.pop(session_id, None)

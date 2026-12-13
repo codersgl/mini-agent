@@ -246,6 +246,11 @@ def create_app(
     def reset_session(session_id: str) -> None:
         manager.reset(session_id)
 
+    @app.delete("/sessions/{session_id}", status_code=204)
+    def delete_session(session_id: str) -> None:
+        if not manager.delete(session_id):
+            raise HTTPException(status_code=404, detail="会话不存在")
+
     if static_dir is not None:
         directory = Path(static_dir)
         if directory.is_dir():

@@ -124,3 +124,11 @@ class SessionManager:
         with session.lock:
             session.agent.reset()
             self.save(session_id, session.agent)
+
+    def delete(self, session_id: str) -> bool:
+        """删除会话（内存缓存 + 持久化）；返回是否确实存在过。"""
+        existed = self.has_session(session_id)
+        with self._guard:
+            self._sessions.pop(session_id, None)
+        self._store.delete(session_id)
+        return existed

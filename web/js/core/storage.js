@@ -15,3 +15,11 @@ export function writeStorage(key, value) {
     // Storage can be unavailable in private modes; the UI still works.
   }
 }
+
+export function removeStorage(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch (_) {
+    // Storage can be unavailable in private modes; the UI still works.
+  }
+}

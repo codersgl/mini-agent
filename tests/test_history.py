@@ -275,3 +275,26 @@ def test_in_memory_store_supports_titles() -> None:
 
     assert store.get_title("s1") == "标题"
     assert [item.session_id for item in store.list_sessions()] == ["s1"]
+
+
+def test_delete_removes_session(store: SqliteHistoryStore) -> None:
+    store.save("s1", [UserMessage(content="hi")])
+    store.set_title("s1", "标题")
+
+    store.delete("s1")
+
+    assert store.load("s1") == []
+    assert store.get_title("s1") is None
+    assert store.exists("s1") is False
+    assert store.list_sessions() == []
+
+
+def test_in_memory_store_delete() -> None:
+    store = InMemoryHistoryStore()
+    store.save("s1", [UserMessage(content="hi")])
+    store.set_title("s1", "标题")
+
+    store.delete("s1")
+
+    assert store.exists("s1") is False
+    assert store.list_sessions() == []

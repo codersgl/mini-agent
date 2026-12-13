@@ -36,6 +36,7 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `PATCH /sessions/{id}/settings` | 更新 `reasoning_effort`（`null` 表示模型默认） |
 | `POST /sessions/{id}/compact` | 压缩上下文，返回前后用量与最新消息 |
 | `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
+| `DELETE /sessions/{id}` | 删除会话（历史与标题一并清除），返回 204；会话不存在返回 404 |
 
 ## SSE 事件
 
@@ -75,6 +76,9 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 - `settings` 的思考强度是运行时状态，Web 前端用 `localStorage` 记住选择，
   会话切换后重新下发；API 调用方也可直接 `PATCH`。
 - `reset` 清空上下文但保留当前 system prompt。
+- `DELETE /sessions/{id}` 删除会话的历史、标题与进程内缓存的 Agent；删除后再次
+  访问同一 `session_id` 会按全新会话恢复。前端侧栏的「⋯」菜单提供重命名、重新
+  生成标题与删除，删除的是当前会话时自动新建空会话。
 - 端点是同步函数，由 Starlette 放入线程池执行，不会阻塞事件循环。
 - 请求体只接受消息文本；API key 只从服务端环境变量或配置读取。
 

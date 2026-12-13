@@ -116,3 +116,10 @@ class SqliteHistoryStore:
             SessionSummary(session_id=row[0], title=row[1], updated_at=row[2])
             for row in rows
         ]
+
+    def delete(self, session_id: str) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "DELETE FROM session_history WHERE session_id = ?",
+                (session_id,),
+            )
