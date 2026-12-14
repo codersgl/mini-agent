@@ -147,3 +147,181 @@
   cursor: default;
   opacity: 0.6;
 }
+
+/* ------------------------------------------------------------------ */
+/* 目录浏览器（新建工作区）                                            */
+/* ------------------------------------------------------------------ */
+
+.modal.modal-browser {
+  max-width: 620px;
+}
+
+.browser-pathbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.browser-up {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
+.browser-up svg {
+  width: 16px;
+  height: 16px;
+}
+
+.browser-path-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.browser-go {
+  flex: 0 0 auto;
+}
+
+.browser-body {
+  display: flex;
+  gap: 12px;
+  height: 300px;
+}
+
+.browser-side {
+  flex: 0 0 148px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.browser-side-title {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.6;
+}
+
+.browser-roots {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.browser-root {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.browser-root:hover {
+  background: var(--panel-2);
+}
+
+.browser-root svg {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  opacity: 0.7;
+}
+
+.browser-root span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.browser-list {
+  height: 100%;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.browser-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.browser-item:hover {
+  background: var(--panel);
+}
+
+.browser-item svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  opacity: 0.7;
+}
+
+.browser-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-hint {
+  padding: 10px;
+  font-size: 12.5px;
+  opacity: 0.6;
+}
+
+.browser-hint.error {
+  color: var(--err);
+  opacity: 1;
+}
+
+@media (max-width: 560px) {
+  .browser-body {
+    flex-direction: column;
+    height: auto;
+  }
+
+  .browser-side {
+    flex-basis: auto;
+  }
+
+  .browser-roots {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .browser-main {
+    height: 240px;
+  }
+}
+

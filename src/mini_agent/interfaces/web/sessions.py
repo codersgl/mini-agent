@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import threading
 import uuid
 from collections.abc import Callable, Sequence
@@ -21,6 +23,7 @@ from ...core.history import HistoryStore, SessionSummary, Workspace
 from ...core.model import ChatModel
 from ...providers import OpenAICompatibleModel
 from ...tools import ToolRegistry
+from .tasks import SessionTaskPort, continuation_content
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,29 @@ class Session:
     agent: Agent
     # 非可重入锁：持有期间不要再调用会加锁的方法。
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+@dataclass
+class DirectoryEntry:
+    """目录浏览项：一个子目录的名称与绝对路径。"""
+
+    name: str
+    path: str
+
+
+@dataclass
+class DirectoryListing:
+    """一次目录浏览结果：当前目录、可返回的上级目录、子目录与快捷位置。"""
+
+    path: str
+    parent: str | None
+    entries: list[DirectoryEntry]
+    roots: list[DirectoryEntry]
+    truncated: bool = False
+
+
+# 单层目录最多返回的子目录数，避免目录异常大时把前端卡住。
+_MAX_DIRECTORY_ENTRIES = 500
 
 
 class SessionManager:
@@ -70,6 +96,15 @@ class SessionManager:
         """底层配置（可能为 None，例如测试注入的假模型）。"""
         return self._settings
 
+    @property
+    def store(self) -> HistoryStore:
+        """底层历史/任务存储（Web 侧任务端口与续跑逻辑共用）。"""
+        return self._store
+
+    def workspace_root_for_session(self, session_id: str) -> Path:
+        """会话所属工作区的根目录（后台任务的工作目录）。"""
+        return self._workspace_root_for_session(session_id)
+
     def get(self, session_id: str) -> Session:
         """取会话；首次访问时从 store 恢复历史并构造 Agent。"""
         with self._guard:
@@ -80,12 +115,52 @@ class SessionManager:
                     history=self._store.load(session_id),
                     workspace_root=self._workspace_root_for_session(session_id),
                 )
+                # 挂起型工具调用走这个会话绑定的调度端口（落库为后台任务）。
+                agent.set_deferred_task_port(SessionTaskPort(self, session_id))
                 session = self._sessions[session_id] = Session(agent=agent)
             return session
 
     def save(self, session_id: str, agent: Agent) -> None:
         """覆盖写入历史；调用方需持有该会话的锁。"""
         self._store.save(session_id, agent.history)
+
+    def has_pending_continuation(self, session_id: str) -> bool:
+        """该会话是否有挂起的后台任务回合（等待完成 / 正在续跑）。"""
+        return self._store.has_pending_continuation(session_id)
+
+    def process_task_continuations(self, limit: int | None = None) -> int:
+        """把「任务已终态、等待续跑」的续跑项依次跑掉；返回处理条数。
+
+        每条都先用 CAS（pending→resumed）抢到再进 ``session.lock`` 续跑，
+        因此并发调用也只会有一个执行方。若续跑再次遇到挂起型工具调用，
+        ``schedule`` 会建新的任务与续跑项，本方法下次再处理它们。
+        """
+        processed = 0
+        for item in self._store.list_ready_continuations():
+            if limit is not None and processed >= limit:
+                break
+            task_id = item["task_id"]
+            if not self._store.claim_task_continuation(task_id):
+                continue
+            session = self.get(item["session_id"])
+            try:
+                with session.lock:
+                    text = continuation_content(item)
+                    if item.get("kind") == "resume":
+                        events = session.agent.resume(item["tool_call_id"], text)
+                    else:
+                        # 通知型：以 NotificationMessage 起一个新回合，不要求原
+                        # 回合的 tool_call 配对（原回合早已结束）。
+                        events = session.agent.notify(text)
+                    for _ in events:  # 消费事件（续跑过程同样可能再挂起）
+                        pass
+                    self.save(item["session_id"], session.agent)
+                self._store.set_task_continuation_state(task_id, "continued")
+                processed += 1
+            except Exception:
+                logger.exception("后台任务续跑失败：task=%s", task_id)
+                self._store.set_task_continuation_state(task_id, "pending")
+        return processed
 
     def _build_model(
         self, tools: ToolRegistry, provider_name: str, model_name: str
@@ -208,6 +283,107 @@ class SessionManager:
             allowed = "、".join(str(item) for item in self._allowed_roots)
             raise ConfigError(f"工作区目录必须位于允许范围内: {allowed}")
         return self._create_workspace_record(cleaned, path)
+
+    # ------------------------------------------------------------------
+    # 目录浏览：给前端「新建工作区」提供可视化选择目录的能力，免去手输绝对路径。
+    # ------------------------------------------------------------------
+
+    def _boundary_roots(self) -> list[Path]:
+        """可用于校验的工作区根目录：配置了白名单则用白名单，否则用默认根目录。"""
+        if self._allowed_roots:
+            return [Path(item).expanduser().resolve() for item in self._allowed_roots]
+        return [self._default_root.expanduser().resolve()]
+
+    def _quick_locations(self) -> list[Path]:
+        """前端「快速位置」列表：白名单，或默认根目录 + 用户主目录（去重）。"""
+        if self._allowed_roots:
+            return self._boundary_roots()
+        locations = [self._default_root.expanduser().resolve()]
+        with contextlib.suppress(OSError, RuntimeError):
+            home = Path.home().resolve()
+            if home not in locations:
+                locations.append(home)
+        return locations
+
+    @staticmethod
+    def _is_within(path: Path, roots: Sequence[Path]) -> bool:
+        return any(path == root or path.is_relative_to(root) for root in roots)
+
+    def _resolve_browse_target(
+        self, path: str | Path | None, boundary: Sequence[Path]
+    ) -> Path:
+        if path is None or str(path).strip() == "":
+            return boundary[0]
+        raw = Path(str(path)).expanduser()
+        if not raw.is_absolute():
+            raw = boundary[0] / raw
+        return raw.resolve()
+
+    def _browse_parent(self, target: Path, boundary: Sequence[Path]) -> Path | None:
+        """计算可返回的上级目录；白名单内不越过所在根目录。"""
+        if not self._allowed_roots:
+            return None if target.parent == target else target.parent
+        if not self._is_within(target, boundary):
+            joined = "、".join(str(item) for item in boundary)
+            raise ConfigError(f"目录必须位于允许范围内: {joined}")
+        containing = [root for root in boundary if self._is_within(target, [root])]
+        edge = max(containing, key=lambda item: len(item.parts))
+        return None if target == edge else target.parent
+
+    def _directory_entry(
+        self, item: os.DirEntry[str], boundary: Sequence[Path]
+    ) -> DirectoryEntry | None:
+        try:
+            if not item.is_dir():
+                return None
+        except OSError:
+            return None
+        item_path = Path(item.path)
+        # 白名单内，跳过指向范围外的符号链接等，避免“看得到却进不去”。
+        if self._allowed_roots and not self._is_within(item_path.resolve(), boundary):
+            return None
+        return DirectoryEntry(name=item.name, path=str(item_path))
+
+    def _list_subdirectories(
+        self, target: Path, boundary: Sequence[Path]
+    ) -> tuple[list[DirectoryEntry], bool]:
+        entries: list[DirectoryEntry] = []
+        try:
+            with os.scandir(target) as iterator:
+                for item in iterator:
+                    entry = self._directory_entry(item, boundary)
+                    if entry is not None:
+                        entries.append(entry)
+        except OSError as exc:
+            raise ConfigError(f"无法读取目录: {exc}") from exc
+        entries.sort(key=lambda entry: entry.name.lower())
+        truncated = len(entries) > _MAX_DIRECTORY_ENTRIES
+        return entries[:_MAX_DIRECTORY_ENTRIES], truncated
+
+    def browse_directories(self, path: str | Path | None = None) -> DirectoryListing:
+        """列出某个目录下的子目录，供前端可视化选择工作区目录。
+
+        - ``path`` 为空时从可选的根目录开始（白名单首个，或默认根目录）；
+        - 若配置了 ``allowed_roots``，只允许浏览白名单内的目录，且不允许向上越过
+          所在的白名单根目录；
+        - 只返回子目录（不含文件），按名称排序，单层最多 ``_MAX_DIRECTORY_ENTRIES`` 项。
+        """
+        boundary = self._boundary_roots()
+        target = self._resolve_browse_target(path, boundary)
+        if not target.exists() or not target.is_dir():
+            raise ConfigError(f"目录不存在或不是目录: {path}")
+        parent = self._browse_parent(target, boundary)
+        entries, truncated = self._list_subdirectories(target, boundary)
+        return DirectoryListing(
+            path=str(target),
+            parent=str(parent) if parent is not None else None,
+            entries=entries,
+            roots=[
+                DirectoryEntry(name=root.name or str(root), path=str(root))
+                for root in self._quick_locations()
+            ],
+            truncated=truncated,
+        )
 
     def _create_workspace_record(self, name: str, path: Path) -> Workspace:
         workspace_id = uuid.uuid4().hex

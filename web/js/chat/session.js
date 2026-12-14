@@ -9,6 +9,7 @@ import { clearPending } from "../ui/attachments.js";
 import { focusInput, hasDraft, restoreDraft, saveDraft } from "../ui/composer.js";
 import { refreshContextUsage, showContextFor } from "../ui/context.js";
 import { confirmModal, formModal } from "../ui/modal.js";
+import { workspaceFormModal } from "../ui/directoryPicker.js";
 import { refundQueueToSession } from "../ui/queue.js";
 import { showStoredReasoning, syncReasoning } from "../ui/reasoning.js";
 import { closeSettings, syncModel } from "../ui/settings.js";
@@ -367,6 +368,51 @@ export function pollSessionTitleAfterTurn(
   schedule();
 }
 
+const taskPolls = new Map();
+
+/* 后台任务挂起后：轮询会话状态，等续跑完成再重新加载该会话的消息。 */
+export function pollTaskContinuation(
+  sessionId,
+  { attempts = 300, interval = 1500 } = {},
+) {
+  if (!sessionId) {
+    return;
+  }
+  const existing = taskPolls.get(sessionId);
+  if (existing) {
+    window.clearTimeout(existing);
+  }
+  let remaining = attempts;
+  const schedule = () => {
+    taskPolls.set(sessionId, window.setTimeout(check, interval));
+  };
+  const check = async () => {
+    remaining -= 1;
+    try {
+      const response = await api(
+        `/sessions/${encodeURIComponent(sessionId)}/status`,
+      );
+      const data = await response.json();
+      if (data && !data.pending_continuation) {
+        taskPolls.delete(sessionId);
+        if (sessionId === state.sessionId) {
+          await openSession(sessionId);
+        }
+        scheduleRefreshSessionList();
+        return;
+      }
+    } catch (error) {
+      console.debug("轮询后台任务状态失败", error);
+    }
+    if (remaining > 0) {
+      schedule();
+    } else {
+      taskPolls.delete(sessionId);
+    }
+  };
+  schedule();
+}
+
 /* 折叠的工作区 id 集合（持久化到 localStorage）。 */
 function readCollapsedWorkspaces() {
   try {
@@ -659,27 +705,13 @@ async function renameWorkspacePrompt(workspace) {
   }
 }
 
-/* 顶部「新建工作区」：应用内弹窗填写目录与名称，创建后切过去并开一个新对话。 */
+/* 顶部「新建工作区」：内置目录浏览器选择目录 + 可选填名称，创建后切过去并开新对话。 */
 export async function promptAndCreateWorkspace() {
   closeSidebar();
   let created = null;
-  const values = await formModal({
-    title: "新建工作区",
-    submitText: "创建",
-    fields: [
-      {
-        name: "root",
-        label: "目录",
-        placeholder: "绝对路径，或相对于启动目录",
-        required: true,
-      },
-      { name: "name", label: "名称（留空则用目录名）", placeholder: "" },
-    ],
-    onSubmit: async (input) => {
-      created = await createWorkspace(
-        input.name || basenameOf(input.root),
-        input.root,
-      );
+  const values = await workspaceFormModal({
+    onSubmit: async ({ root, name }) => {
+      created = await createWorkspace(name || basenameOf(root), root);
     },
   });
   if (!values || !created) {

@@ -104,6 +104,8 @@ class InMemoryHistoryStore:
         self._titles: dict[str, str] = {}
         self._workspaces: dict[str, Workspace] = {}
         self._session_workspace: dict[str, str] = {}
+        self._tasks: dict[str, dict] = {}
+        self._continuations: dict[str, dict] = {}
 
     def load(self, session_id: str) -> list[Context]:
         return list(self._sessions.get(session_id, []))
@@ -172,3 +174,123 @@ class InMemoryHistoryStore:
             self._session_workspace.pop(session_id, None)
         else:
             self._session_workspace[session_id] = workspace_id
+
+    # —— 后台任务（内存实现，测试用；字段与 SQLite 版一致）——
+
+    def create_background_task(
+        self,
+        *,
+        task_id: str,
+        session_id: str,
+        tool_call_id: str,
+        command: str,
+        cwd: str = "",
+        timeout: float | None = None,
+        kind: str = "notify",
+    ) -> None:
+        self._tasks[task_id] = {
+            "task_id": task_id,
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "command": command,
+            "cwd": cwd,
+            "timeout": timeout,
+            "status": "queued",
+            "attempt": 0,
+            "exit_code": None,
+            "output_path": None,
+            "output_preview": None,
+        }
+        self._continuations[task_id] = {
+            "task_id": task_id,
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "state": "pending",
+            "kind": kind,
+        }
+
+    def get_background_task(self, task_id: str) -> dict | None:
+        return self._tasks.get(task_id)
+
+    def list_background_tasks(self, session_id: str | None = None) -> list[dict]:
+        return [
+            task
+            for task in self._tasks.values()
+            if session_id is None or task["session_id"] == session_id
+        ]
+
+    def claim_background_task(self, worker_id: str, lease_seconds: float = 30.0):
+        for task in self._tasks.values():
+            if task["status"] == "queued":
+                task["status"] = "running"
+                task["attempt"] = int(task.get("attempt", 0)) + 1
+                task["worker_id"] = worker_id
+                return task
+        return None
+
+    def finish_background_task(
+        self,
+        task_id: str,
+        *,
+        status: str,
+        exit_code: int | None = None,
+        output_path: str | None = None,
+        output_preview: str | None = None,
+    ) -> bool:
+        task = self._tasks.get(task_id)
+        if task is None or task["status"] == "cancelled":
+            return False
+        task.update(
+            status=status,
+            exit_code=exit_code,
+            output_path=output_path,
+            output_preview=output_preview,
+        )
+        return True
+
+    def cancel_background_task(self, task_id: str) -> bool:
+        task = self._tasks.get(task_id)
+        if task is None or task["status"] not in ("queued", "running"):
+            return False
+        task["status"] = "cancelled"
+        return True
+
+    def list_ready_continuations(self) -> list[dict]:
+        ready = []
+        for task_id, cont in self._continuations.items():
+            task = self._tasks.get(task_id)
+            if cont["state"] == "pending" and task and task["status"] in (
+                "succeeded",
+                "failed",
+                "cancelled",
+            ):
+                ready.append({**cont, "task_status": task["status"],
+                              "exit_code": task.get("exit_code"),
+                              "output_path": task.get("output_path"),
+                              "output_preview": task.get("output_preview")})
+        return ready
+
+    def claim_task_continuation(self, task_id: str) -> bool:
+        cont = self._continuations.get(task_id)
+        if cont is None or cont["state"] != "pending":
+            return False
+        cont["state"] = "resumed"
+        return True
+
+    def set_task_continuation_state(self, task_id: str, state: str) -> None:
+        if task_id in self._continuations:
+            self._continuations[task_id]["state"] = state
+
+    def reset_resumed_continuations(self) -> int:
+        count = 0
+        for cont in self._continuations.values():
+            if cont["state"] == "resumed":
+                cont["state"] = "pending"
+                count += 1
+        return count
+
+    def has_pending_continuation(self, session_id: str) -> bool:
+        return any(
+            cont["session_id"] == session_id and cont["state"] in ("pending", "resumed")
+            for cont in self._continuations.values()
+        )

@@ -3,6 +3,7 @@
 import { scrollToBottom } from "../ui/scroll.js";
 import { fromServerList } from "../core/attachments.js";
 import {
+  appendAssistantNotice,
   appendAssistantStatic,
   appendContextMarker,
   appendToolCard,
@@ -38,6 +39,11 @@ export function renderHistory(messages, container) {
   for (const message of messages) {
     if (message.type === "summary") {
       appendContextMarker(undefined, fragment);
+      continue;
+    }
+
+    if (message.type === "notification") {
+      appendAssistantNotice(message.content || "", fragment);
       continue;
     }
 

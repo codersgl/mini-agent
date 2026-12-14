@@ -24,6 +24,7 @@ dev = [
 [project.scripts]
 mini-agent = "mini_agent.interfaces.cli:main"
 mini-agent-web = "mini_agent.interfaces.web.__main__:main"
+mini-agent-worker = "mini_agent.interfaces.worker:main"
 
 [build-system]
 requires = ["hatchling"]

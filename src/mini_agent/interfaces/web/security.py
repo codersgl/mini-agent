@@ -49,6 +49,8 @@ class SecurityConfig:
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     # 受 token 保护的路径前缀；静态资源放行，以便页面先加载、再用 URL 里的 token 自举。
     protected_prefix: str = "/sessions"
+    # 额外需要鉴权的路径前缀（如工作区目录浏览 ``/fs``），与 protected_prefix 合并生效。
+    extra_protected_prefixes: tuple[str, ...] = ("/fs",)
     require_token: bool = True
     require_json: bool = True
     max_body: int = DEFAULT_MAX_BODY
@@ -115,7 +117,7 @@ class SecurityMiddleware:
         rejection = self._check_host(request)
         if rejection is not None:
             return rejection
-        if not _is_protected(path, self.config.protected_prefix):
+        if not self._path_protected(path):
             return None
         rejection = self._check_rate(scope)
         if rejection is not None:
@@ -128,6 +130,10 @@ class SecurityMiddleware:
         if rejection is not None:
             return rejection
         return self._check_token(request)
+
+    def _path_protected(self, path: str) -> bool:
+        prefixes = (self.config.protected_prefix, *self.config.extra_protected_prefixes)
+        return any(_is_protected(path, prefix) for prefix in prefixes)
 
     def _check_host(self, request: Request) -> tuple[int, str] | None:
         allowed = self.config.allowed_hosts

@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass, replace
+from typing import Any, Protocol
 
 from ..tools import ToolRegistry
+from ..tools.background import ack_text
 from .cancel import Cancelled, CancelToken
 from .config import AgentConfig, normalize_reasoning_effort
 from .errors import MiniAgentError
@@ -14,6 +16,8 @@ from .events import (
     ReasoningDelta,
     RunEvent,
     RunFinished,
+    TaskSubmitted,
+    TaskSuspended,
     TextDelta,
     ToolCallFinished,
     ToolCallStarted,
@@ -22,6 +26,7 @@ from .messages import (
     AssistantMessage,
     Context,
     ImageAttachment,
+    NotificationMessage,
     SummaryMessage,
     SystemMessage,
     ToolRequest,
@@ -86,6 +91,19 @@ class CompactResult:
     summary: str = ""
 
 
+class DeferredTaskPort(Protocol):
+    """挂起型工具调用的调度端口（由接口层实现，core 不做 I/O）。
+
+    ``schedule`` 负责把一次挂起调用登记成后台任务并返回 ``task_id``；
+    Agent 会把这个 id 放进 :class:`TaskSuspended` 事件，并把该调的
+    ``tool_call_id`` 留给之后的 ``resume`` 去配对 ``ToolResponse``。
+    """
+
+    def schedule(
+        self, *, tool_call_id: str, tool_name: str, params: dict[str, Any]
+    ) -> str: ...
+
+
 class Agent:
     def __init__(
         self,
@@ -93,10 +111,13 @@ class Agent:
         tools: ToolRegistry,
         config: AgentConfig,
         history: Sequence[Context] | None = None,
+        deferred: DeferredTaskPort | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
         self._config = config
+        # 挂起型工具调用（background_bash）的调度端口；None 时这类工具不可用。
+        self._deferred_port: DeferredTaskPort | None = deferred
         self._system_prompt = SystemMessage(content=config.system_prompt)
         # 恢复历史时以当前配置的 system prompt 为准，丢弃旧的 system 消息。
         restored = [message for message in (history or []) if message.type != "system"]
@@ -134,6 +155,10 @@ class Agent:
     def provider_name(self) -> str:
         """当前模型所属 provider 名称；未知时为空串。"""
         return str(getattr(self.model, "provider_name", "") or "")
+
+    def set_deferred_task_port(self, port: DeferredTaskPort | None) -> None:
+        """注入（或清除）挂起型工具调用的调度端口。"""
+        self._deferred_port = port
 
     def set_reasoning_effort(self, effort: str | None) -> str | None:
         """设置思考强度并尽可能下传给模型，返回归一化后的值。"""
@@ -315,7 +340,12 @@ class Agent:
         self._history.append(
             UserMessage(content=message, attachments=list(attachments or []))
         )
+        yield from self._event_loop(streaming=streaming, cancel=cancel)
 
+    def _event_loop(
+        self, *, streaming: bool, cancel: CancelToken | None = None
+    ) -> Iterator[RunEvent]:
+        """从「调用模型」开始的循环；模型不再请求工具时结束。"""
         while True:
             if cancel is not None:
                 cancel.raise_if_cancelled()
@@ -331,22 +361,90 @@ class Agent:
                 yield RunFinished(message=response, usage=self.context_usage())
                 return
 
-            requests = response.tool_calls
-            answered = 0
-            try:
-                for index, request in enumerate(requests):
-                    if cancel is not None:
-                        cancel.raise_if_cancelled()
-                    yield ToolCallStarted(
-                        id=request.id,
+            suspended = yield from self._handle_tool_requests(
+                response.tool_calls, cancel=cancel
+            )
+            if suspended:
+                return
+
+    def _handle_tool_requests(
+        self, requests: Sequence[ToolRequest], *, cancel: CancelToken | None = None
+    ) -> Generator[RunEvent, None, bool]:
+        """执行一批 tool_call；遇到挂起型工具则挂起并返回 True。
+
+        挂起时不给该调用填 ToolResponse（留待 ``resume`` 用同一 ``tool_call_id``
+        配对），也不给同批后续调用填占位结果——它们属于同一挂起回合的未完成部分。
+        """
+        answered = 0
+        suspended = False
+        try:
+            for index, request in enumerate(requests):
+                if cancel is not None:
+                    cancel.raise_if_cancelled()
+                yield ToolCallStarted(
+                    id=request.id,
+                    tool_name=request.tool_name,
+                    params=request.params,
+                )
+                if self._is_deferred_tool(request.tool_name):
+                    try:
+                        task_id = self._deferred_port.schedule(
+                            tool_call_id=request.id,
+                            tool_name=request.tool_name,
+                            params=request.params,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - 调度失败要回传给模型
+                        result = ToolResponse(
+                            content=f"Tool '{request.tool_name}' failed: {exc}",
+                            tool_call_id=request.id,
+                        )
+                        self._history.append(result)
+                        answered = index + 1
+                        yield ToolCallFinished(id=request.id, content=result.content)
+                        continue
+                    suspended = True
+                    yield TaskSuspended(
+                        task_id=task_id,
+                        tool_call_id=request.id,
                         tool_name=request.tool_name,
                         params=request.params,
                     )
-                    result = self._execute(request, cancel=cancel)
+                    return True
+                if self._is_task_tool(request.tool_name):
+                    try:
+                        task_id = self._deferred_port.schedule(
+                            tool_call_id=request.id,
+                            tool_name=request.tool_name,
+                            params=request.params,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - 调度失败要回传给模型
+                        result = ToolResponse(
+                            content=f"Tool '{request.tool_name}' failed: {exc}",
+                            tool_call_id=request.id,
+                        )
+                        self._history.append(result)
+                        answered = index + 1
+                        yield ToolCallFinished(id=request.id, content=result.content)
+                        continue
+                    yield TaskSubmitted(
+                        task_id=task_id,
+                        tool_call_id=request.id,
+                        tool_name=request.tool_name,
+                        params=request.params,
+                    )
+                    result = ToolResponse(
+                        content=ack_text(task_id), tool_call_id=request.id
+                    )
                     self._history.append(result)
                     answered = index + 1
                     yield ToolCallFinished(id=request.id, content=result.content)
-            finally:
+                    continue
+                result = self._execute(request, cancel=cancel)
+                self._history.append(result)
+                answered = index + 1
+                yield ToolCallFinished(id=request.id, content=result.content)
+        finally:
+            if not suspended:
                 # 被中断时补齐占位结果，保证 tool_calls 与 tool 消息成对，
                 # 历史仍可被后续请求正常复用。
                 for request in requests[answered:]:
@@ -356,6 +454,77 @@ class Agent:
                             tool_call_id=request.id,
                         )
                     )
+        return False
+
+    def _is_deferred_tool(self, tool_name: str) -> bool:
+        if self._deferred_port is None:
+            return False
+        tool = self.tools.get(tool_name)
+        return bool(getattr(tool, "deferred", False))
+
+    def _is_task_tool(self, tool_name: str) -> bool:
+        if self._deferred_port is None:
+            return False
+        tool = self.tools.get(tool_name)
+        return bool(getattr(tool, "schedules_task", False))
+
+    def resume(
+        self,
+        tool_call_id: str,
+        content: str,
+        *,
+        streaming: bool = True,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[RunEvent]:
+        """续跑挂起的回合：补上挂起调用的 ToolResponse，再继续主循环。
+
+        ``content`` 是后台任务完成后要回传给模型的工具结果；与 ``run_stream``
+        一样产出 RunEvent（若再遇到挂起型调用，会再次以 TaskSuspended 结束）。
+        """
+        self._history.append(ToolResponse(content=content, tool_call_id=tool_call_id))
+        return self._resume_events(streaming=streaming, cancel=cancel)
+
+    def notify(
+        self,
+        content: str,
+        *,
+        streaming: bool = True,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[RunEvent]:
+        """以一条系统通知起一个新回合：追加 ``NotificationMessage``（无 user 消息）。
+
+        用于后台任务完成后把结果交回模型：由新回合的模型决定下一步，而不是
+        要求原回合（早已结束）的 tool_call 配对。
+        """
+        self._history.append(NotificationMessage(content=content))
+        return self._event_loop(streaming=streaming, cancel=cancel)
+
+    def _resume_events(
+        self, *, streaming: bool, cancel: CancelToken | None = None
+    ) -> Iterator[RunEvent]:
+        while True:
+            remaining = self._unanswered_tool_requests()
+            if not remaining:
+                break
+            suspended = yield from self._handle_tool_requests(
+                remaining, cancel=cancel
+            )
+            if suspended:
+                return
+        yield from self._event_loop(streaming=streaming, cancel=cancel)
+
+    def _unanswered_tool_requests(self) -> list[ToolRequest]:
+        """最近一条带 tool_calls 的 assistant 消息里尚未被应答的调用。"""
+        for index in range(len(self._history) - 1, -1, -1):
+            message = self._history[index]
+            if isinstance(message, AssistantMessage) and message.tool_calls:
+                answered = {
+                    item.tool_call_id
+                    for item in self._history[index + 1 :]
+                    if isinstance(item, ToolResponse)
+                }
+                return [tc for tc in message.tool_calls if tc.id not in answered]
+        return []
 
     def _call_model(
         self, *, streaming: bool, cancel: CancelToken | None = None
@@ -477,7 +646,7 @@ def _split_turns(messages: Sequence[Context]) -> list[list[Context]]:
     """按用户消息/摘要边界切分轮次，保证工具调用与结果不被拆开。"""
     turns: list[list[Context]] = []
     for message in messages:
-        if message.type in ("user", "summary") or not turns:
+        if message.type in ("user", "summary", "notification") or not turns:
             turns.append([message])
         else:
             turns[-1].append(message)
@@ -499,6 +668,8 @@ def _render_transcript(messages: Sequence[Context]) -> str:
             )
         elif isinstance(message, SummaryMessage):
             blocks.append(f"[历史摘要]\n{message.content}")
+        elif isinstance(message, NotificationMessage):
+            blocks.append(f"[系统通知]\n{message.content}")
         elif isinstance(message, UserMessage):
             blocks.append(f"[用户]\n{message.content}")
         else:

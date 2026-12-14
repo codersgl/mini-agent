@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, model_validator
 from ...core.cancel import Cancelled, CancelToken
 from ...core.config import load_settings, normalize_reasoning_effort
 from ...core.errors import ConfigError, MiniAgentError
+from ...core.events import RunFinished, TaskSuspended
 from ...core.history import Workspace
 from ...core.messages import ImageAttachment
 from ...storage import SqliteHistoryStore
@@ -128,6 +129,19 @@ class WorkspaceUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class DirectoryEntryInfo(BaseModel):
+    name: str
+    path: str
+
+
+class DirectoryListingInfo(BaseModel):
+    path: str
+    parent: str | None = None
+    entries: list[DirectoryEntryInfo] = Field(default_factory=list)
+    roots: list[DirectoryEntryInfo] = Field(default_factory=list)
+    truncated: bool = False
+
+
 class TitleInfo(BaseModel):
     session_id: str
     title: str | None = None
@@ -168,6 +182,8 @@ class ChatResponse(BaseModel):
     messages: list[dict[str, Any]]
     usage: ContextInfo
     title: str | None = None
+    suspended: bool = False
+    task_id: str | None = None
 
 
 class CompactResponse(BaseModel):
@@ -313,6 +329,29 @@ def rename_workspace(
     return _workspace_info(workspace)
 
 
+@router.get("/fs/directories", response_model=DirectoryListingInfo)
+def browse_directories(
+    request: Request, path: str | None = None
+) -> DirectoryListingInfo:
+    """列出目录下的子目录，供前端「新建工作区」可视化选择（免手输绝对路径）。"""
+    try:
+        listing = _manager(request).browse_directories(path)
+    except ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return DirectoryListingInfo(
+        path=listing.path,
+        parent=listing.parent,
+        entries=[
+            DirectoryEntryInfo(name=entry.name, path=entry.path)
+            for entry in listing.entries
+        ],
+        roots=[
+            DirectoryEntryInfo(name=root.name, path=root.path) for root in listing.roots
+        ],
+        truncated=listing.truncated,
+    )
+
+
 @router.get("/sessions", response_model=list[SessionSummaryInfo])
 def list_sessions(request: Request) -> list[SessionSummaryInfo]:
     return [
@@ -370,19 +409,37 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
     session = manager.get(session_id)
     attachments = _parse_attachments(body.images)
     with session.lock:
+        suspended_task: TaskSuspended | None = None
+        reply = None
         try:
-            reply = session.agent.run(body.message, attachments=attachments)
+            for event in session.agent.run_stream(
+                body.message, attachments=attachments
+            ):
+                if isinstance(event, TaskSuspended):
+                    suspended_task = event
+                    break
+                if isinstance(event, RunFinished):
+                    reply = event.message
         except MiniAgentError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         manager.save(session_id, session.agent)
         messages = _messages(session)
         usage = session.agent.context_usage()
         first_user_text = session.agent.first_user_text()
+    if suspended_task is not None:
+        # 回合已挂起：等后台任务完成后由续跑线程接着做，这里先回执。
+        return ChatResponse(
+            content="",
+            messages=messages,
+            usage=ContextInfo(**usage.to_dict()),
+            suspended=True,
+            task_id=suspended_task.task_id,
+        )
     # 标题与会话解耦：仅凭首条用户消息、用独立的无工具模型生成并落盘。
     # 放到锁外，避免标题的模型往返占用会话锁。非流式接口契约需要同步返回标题。
     title = manager.ensure_title_isolated(session_id, first_user_text)
     return ChatResponse(
-        content=reply.content,
+        content=reply.content if reply is not None else "",
         messages=messages,
         usage=ContextInfo(**usage.to_dict()),
         title=title,
@@ -612,6 +669,62 @@ def stream_message(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _task_public(task: dict[str, Any]) -> dict[str, Any]:
+    """后台任务对外的公开字段（不含 cwd 等内部细节）。"""
+    keys = (
+        "task_id",
+        "session_id",
+        "tool_call_id",
+        "command",
+        "status",
+        "attempt",
+        "exit_code",
+        "output_path",
+        "output_preview",
+        "created_at",
+        "updated_at",
+    )
+    return {key: task.get(key) for key in keys}
+
+
+@router.get("/sessions/{session_id}/tasks")
+def list_session_tasks(session_id: str, request: Request) -> list[dict[str, Any]]:
+    return [
+        _task_public(task)
+        for task in _manager(request).store.list_background_tasks(session_id)
+    ]
+
+
+@router.get("/sessions/{session_id}/status")
+def get_session_status(session_id: str, request: Request) -> dict[str, Any]:
+    """前端轮询用：该会话是否有挂起的后台任务回合。"""
+    return {
+        "pending_continuation": _manager(request).has_pending_continuation(session_id)
+    }
+
+
+@router.get("/tasks/{task_id}")
+def get_task(task_id: str, request: Request) -> dict[str, Any]:
+    task = _manager(request).store.get_background_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return _task_public(task)
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel_task(task_id: str, request: Request) -> dict[str, Any]:
+    if not _manager(request).store.cancel_background_task(task_id):
+        raise HTTPException(status_code=404, detail="任务不存在或已结束")
+    return {"task_id": task_id, "status": "cancelled"}
+
+
+@router.post("/sessions/{session_id}/tasks/continue")
+def continue_session_tasks(session_id: str, request: Request) -> dict[str, Any]:
+    """立即处理该会话已就绪的续跑项（正常由后台轮询线程自动做）。"""
+    count = _manager(request).process_task_continuations()
+    return {"processed": count}
 
 
 @router.post("/sessions/{session_id}/reset", status_code=204)

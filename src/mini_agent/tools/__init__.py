@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .background import BackgroundBashTool, BackgroundBashWaitTool
 from .base import CancellableTool, Tool, ToolRegistry
 from .builtin import EchoTool
 from .files import (
@@ -22,6 +23,8 @@ from .websearch import (
 )
 
 __all__ = [
+    "BackgroundBashTool",
+    "BackgroundBashWaitTool",
     "BashTool",
     "CancellableTool",
     "DeepSeekWebClient",
@@ -53,6 +56,8 @@ def default_registry(
     """
     registry = ToolRegistry()
     registry.register(EchoTool())
+    registry.register(BackgroundBashTool())
+    registry.register(BackgroundBashWaitTool())
     register_files(registry, root=root)
     register_search(registry, root=root)
     register_shell(registry, env_policy=env_policy, root=root)

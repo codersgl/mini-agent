@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-ContextType = Literal["system", "user", "assistant", "tool", "summary"]
+ContextType = Literal["system", "user", "assistant", "tool", "summary", "notification"]
 
 
 @dataclass(kw_only=True)
@@ -135,10 +135,21 @@ class SummaryMessage(Context):
     type: ContextType = field(init=False, default="summary")
 
 
+@dataclass(kw_only=True)
+class NotificationMessage(Context):
+    """后台任务完成等系统通知（不是用户发言，不参与 first_user_text）。
+
+    下发给模型时映射成带前缀的 user 角色内容；前端用系统气泡展示。
+    """
+
+    type: ContextType = field(init=False, default="notification")
+
+
 _MESSAGE_TYPES: dict[ContextType, type[Context]] = {
     "system": SystemMessage,
     "user": UserMessage,
     "assistant": AssistantMessage,
     "tool": ToolResponse,
     "summary": SummaryMessage,
+    "notification": NotificationMessage,
 }

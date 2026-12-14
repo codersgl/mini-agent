@@ -18,6 +18,7 @@ from ...storage import SqliteHistoryStore
 from .app import create_app
 from .security import SecurityConfig
 from .sessions import SessionManager
+from .tasks import start_continuation_loop
 
 
 def _chmod(path: Path, mode: int) -> None:
@@ -135,6 +136,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.static_dir is not None:
         create_kwargs["static_dir"] = args.static_dir
     app = create_app(manager, **create_kwargs)
+
+    # 在 web 进程里轮询「任务完成 → 自动续跑」（续跑要拿进程内的会话锁）。
+    start_continuation_loop(manager)
 
     display_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     print(

@@ -253,3 +253,75 @@ def test_workspace_agents_md_skipped_when_untrusted(tmp_path: Path) -> None:
     agent = build_agent(_prompt_settings(), workspace_root=project)
 
     assert agent.history[0].content == "base"
+
+
+# ---------------------------------------------------------------------------
+# 目录浏览（新建工作区可视化选择）
+# ---------------------------------------------------------------------------
+
+
+def test_browse_directories_lists_subdirs(client, tmp_path: Path) -> None:
+    (tmp_path / "alpha").mkdir()
+    (tmp_path / "beta").mkdir()
+    (tmp_path / "note.txt").write_text("x", encoding="utf-8")
+
+    data = client.get("/fs/directories", params={"path": str(tmp_path)}).json()
+    assert data["path"] == str(tmp_path.resolve())
+    # 只列目录，不列文件；按名称排序。
+    assert [entry["name"] for entry in data["entries"]] == ["alpha", "beta"]
+    assert data["truncated"] is False
+
+
+def test_browse_without_path_uses_default_root(client, tmp_path: Path) -> None:
+    (tmp_path / "proj").mkdir()
+    data = client.get("/fs/directories").json()
+    assert data["path"] == str(tmp_path.resolve())
+    assert [entry["name"] for entry in data["entries"]] == ["proj"]
+    # 至少提供默认根目录作为快捷位置。
+    assert any(root["path"] == str(tmp_path.resolve()) for root in data["roots"])
+
+
+def test_browse_rejects_missing_directory(client, tmp_path: Path) -> None:
+    response = client.get("/fs/directories", params={"path": str(tmp_path / "nope")})
+    assert response.status_code == 400
+
+
+def test_browse_requires_token(tmp_path: Path) -> None:
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        factory=_factory(),
+        default_workspace_root=tmp_path,
+    )
+    c = TestClient(
+        create_app(manager, static_dir=None, security=SecurityConfig(token=TEST_TOKEN))
+    )
+    # 未带 token：受保护的 /fs 应拒绝。
+    assert c.get("/fs/directories").status_code == 401
+
+
+def test_browse_respects_allowed_roots(tmp_path: Path) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    (allowed / "inside").mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        factory=_factory(),
+        default_workspace_root=tmp_path,
+        allowed_workspace_roots=[allowed],
+    )
+    c = TestClient(
+        create_app(manager, static_dir=None, security=SecurityConfig(token=TEST_TOKEN))
+    )
+    c.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
+
+    inside = c.get("/fs/directories", params={"path": str(allowed)}).json()
+    assert inside["path"] == str(allowed.resolve())
+    # 位于白名单根目录：不能继续向上。
+    assert inside["parent"] is None
+    assert [entry["name"] for entry in inside["entries"]] == ["inside"]
+
+    # 白名单之外的目录被拒绝。
+    assert c.get("/fs/directories", params={"path": str(outside)}).status_code == 400

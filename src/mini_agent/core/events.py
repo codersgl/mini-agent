@@ -72,6 +72,46 @@ class ToolCallFinished(RunEvent):
 
 
 @dataclass(kw_only=True)
+class TaskSubmitted(RunEvent):
+    """已把一次调用提交为后台任务（立即返回 ack，任务完成后另起通知回合）。"""
+
+    type: str = field(init=False, default="task_submitted")
+    task_id: str
+    tool_call_id: str
+    tool_name: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": self.type,
+            "task_id": self.task_id,
+            "tool_call_id": self.tool_call_id,
+            "tool_name": self.tool_name,
+            "params": self.params,
+        }
+
+
+@dataclass(kw_only=True)
+class TaskSuspended(RunEvent):
+    """一次挂起型工具调用：本回合就此挂起，任务完成后用同一 tool_call_id 续跑。"""
+
+    type: str = field(init=False, default="task_suspended")
+    task_id: str
+    tool_call_id: str
+    tool_name: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": self.type,
+            "task_id": self.task_id,
+            "tool_call_id": self.tool_call_id,
+            "tool_name": self.tool_name,
+            "params": self.params,
+        }
+
+
+@dataclass(kw_only=True)
 class RunFinished(RunEvent):
     """一轮对话结束，携带最终 assistant 消息与当前上下文用量。"""
 

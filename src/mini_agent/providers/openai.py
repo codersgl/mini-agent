@@ -17,6 +17,7 @@ from ..core.config import ModelConfig
 from ..core.messages import (
     AssistantMessage,
     Context,
+    NotificationMessage,
     SummaryMessage,
     ToolRequest,
     ToolResponse,
@@ -331,6 +332,9 @@ def _to_wire(
                 out.append({"role": "system", "content": c.content})
         elif isinstance(c, UserMessage):
             out.append({"role": "user", "content": _user_content(c)})
+        elif isinstance(c, NotificationMessage):
+            # 系统通知以带前缀的 user 角色下发给模型（OpenAI 只有固定几种 role）。
+            out.append({"role": "user", "content": f"[系统通知]\n{c.content}"})
         else:
             out.append({"role": c.type, "content": c.content})
     return out

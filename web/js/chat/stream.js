@@ -49,6 +49,7 @@ import { handleSlashCommand } from "./commands.js";
 import {
   createNewSession,
   pollSessionTitleAfterTurn,
+  pollTaskContinuation,
   scheduleRefreshSessionList,
 } from "./session.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
@@ -449,6 +450,33 @@ function handleEvent(event, ctx) {
       if (event.title_pending) {
         pollSessionTitleAfterTurn(ctx.sessionId);
       }
+      break;
+    }
+
+    case "task_submitted": {
+      // 后台任务已提交（立即回执）；轮询到完成后重新加载该会话的消息。
+      pollTaskContinuation(ctx.sessionId);
+      break;
+    }
+
+    case "task_suspended": {
+      stopThinking(ctx);
+      finalizeReasoning(ctx);
+      if (ctx.current) {
+        flushAnswerRender(ctx);
+        ctx.current.classList.remove("is-streaming");
+      }
+      ctx.current = null;
+      ctx.currentText = "";
+      ctx.reasoningText = "";
+      appendAssistantNotice(
+        `已提交后台任务（${event.task_id}），完成后将自动继续。`,
+        ctx.view,
+      );
+      if (state.sessionId === ctx.sessionId) {
+        announce("已提交后台任务，完成后自动继续");
+      }
+      pollTaskContinuation(ctx.sessionId);
       break;
     }
 
