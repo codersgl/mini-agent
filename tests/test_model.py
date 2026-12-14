@@ -63,9 +63,7 @@ def test_accumulates_text_and_tool_arguments() -> None:
     chunks = [
         _chunk(content="你"),
         _chunk(content="好"),
-        _chunk(
-            tool_calls=[_tool_delta(id="call_1", name="echo", arguments='{"text"')]
-        ),
+        _chunk(tool_calls=[_tool_delta(id="call_1", name="echo", arguments='{"text"')]),
         _chunk(tool_calls=[_tool_delta(arguments=': "hi"}')]),
     ]
     events = list(_model(chunks).stream([]))
@@ -303,8 +301,10 @@ def test_fetch_context_window_falls_back_to_list() -> None:
         models=SimpleNamespace(
             retrieve=boom,
             list=lambda **kw: SimpleNamespace(
-                data=[SimpleNamespace(id="other", context_window=1),
-                      SimpleNamespace(id="fake", context_window=65536)]
+                data=[
+                    SimpleNamespace(id="other", context_window=1),
+                    SimpleNamespace(id="fake", context_window=65536),
+                ]
             ),
         )
     )

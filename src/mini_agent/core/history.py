@@ -83,8 +83,7 @@ class InMemoryHistoryStore:
     def list_sessions(self) -> list[SessionSummary]:
         ids = list(dict.fromkeys([*self._sessions, *self._titles]))
         return [
-            SessionSummary(session_id=sid, title=self._titles.get(sid))
-            for sid in ids
+            SessionSummary(session_id=sid, title=self._titles.get(sid)) for sid in ids
         ]
 
     def delete(self, session_id: str) -> None:

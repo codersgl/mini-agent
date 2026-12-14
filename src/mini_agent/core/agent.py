@@ -143,9 +143,8 @@ class Agent:
         )
 
     def _current_context_tokens(self) -> int:
-        if (
-            self._context_tokens is not None
-            and self._context_tokens_len == len(self._history)
+        if self._context_tokens is not None and self._context_tokens_len == len(
+            self._history
         ):
             return self._context_tokens
         return estimate_context_tokens(self._history) + self._tool_schema_tokens()
@@ -233,9 +232,7 @@ class Agent:
         prompt = [
             SystemMessage(content=TITLE_SYSTEM_PROMPT),
             UserMessage(
-                content=TITLE_INSTRUCTION.format(
-                    max_chars=limit, message=snippet
-                )
+                content=TITLE_INSTRUCTION.format(max_chars=limit, message=snippet)
             ),
         ]
         response = self._plain_completion(prompt)

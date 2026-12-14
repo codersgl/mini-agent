@@ -53,9 +53,7 @@ def test_wrong_offset_type_raises_type_error(workspace: Workspace) -> None:
 
 
 def test_creates_file_and_parent_dirs(workspace: Workspace) -> None:
-    WriteFileTool(root=workspace.root)(
-        {"path": "nested/dir/a.txt", "content": "hello"}
-    )
+    WriteFileTool(root=workspace.root)({"path": "nested/dir/a.txt", "content": "hello"})
 
     assert (workspace.root / "nested/dir/a.txt").read_text() == "hello"
 

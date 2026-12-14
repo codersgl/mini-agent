@@ -83,9 +83,7 @@ def _delta_reasoning(delta: Any) -> str:
     return reasoning if isinstance(reasoning, str) else ""
 
 
-def _accumulate_tool_calls(
-    pending: dict[int, dict[str, str]], calls: Any
-) -> None:
+def _accumulate_tool_calls(pending: dict[int, dict[str, str]], calls: Any) -> None:
     """把流式分片里的工具调用增量合并到 ``pending``（按 index 归并分片）。"""
     for call in calls or []:
         slot = pending.setdefault(

@@ -156,7 +156,7 @@ def _agent_with_history(model, history):
 
 
 def test_suggest_title_uses_first_user_message_and_cleans_output() -> None:
-    model = FakeModel(AssistantMessage(content='  “项目结构概览。” '))
+    model = FakeModel(AssistantMessage(content="  “项目结构概览。” "))
     agent = _agent_with_history(model, [UserMessage(content="看看项目结构")])
 
     title = agent.suggest_title()

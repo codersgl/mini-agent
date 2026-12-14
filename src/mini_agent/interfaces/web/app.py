@@ -203,9 +203,7 @@ def regenerate_session_title(session_id: str, request: Request) -> TitleInfo:
 
 
 @router.post("/sessions/{session_id}/messages", response_model=ChatResponse)
-def send_message(
-    session_id: str, body: ChatRequest, request: Request
-) -> ChatResponse:
+def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatResponse:
     manager = _manager(request)
     session = manager.get(session_id)
     with session.lock:

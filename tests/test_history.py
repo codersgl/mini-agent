@@ -134,9 +134,7 @@ def test_sessions_are_isolated(store: SqliteHistoryStore) -> None:
 
 
 def test_persists_across_instances(tmp_path: Path) -> None:
-    SqliteHistoryStore(tmp_path / "history.db").save(
-        "s1", [UserMessage(content="hi")]
-    )
+    SqliteHistoryStore(tmp_path / "history.db").save("s1", [UserMessage(content="hi")])
 
     reopened = SqliteHistoryStore(tmp_path / "history.db")
 
@@ -182,9 +180,7 @@ def test_store_round_trip_through_serialization() -> None:
     first.run("hello")
     store.save("s1", first.history)
 
-    restored = [
-        Context.from_dict(message.to_dict()) for message in store.load("s1")
-    ]
+    restored = [Context.from_dict(message.to_dict()) for message in store.load("s1")]
 
     assert _agent(restored).history == first.history
 

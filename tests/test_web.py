@@ -150,9 +150,7 @@ def test_message_round_trip(make_client) -> None:
     client = make_client()
     session_id = _new_session(client)
 
-    response = client.post(
-        f"/sessions/{session_id}/messages", json={"message": "hi"}
-    )
+    response = client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
 
     assert response.status_code == 200
     body = response.json()
@@ -267,9 +265,7 @@ def test_model_error_maps_to_400(make_client) -> None:
     client = make_client(FailingModel())
     session_id = _new_session(client)
 
-    response = client.post(
-        f"/sessions/{session_id}/messages", json={"message": "boom"}
-    )
+    response = client.post(f"/sessions/{session_id}/messages", json={"message": "boom"})
 
     assert response.status_code == 400
     assert "boom" in response.json()["detail"]
@@ -359,9 +355,7 @@ def test_create_app_serves_frontend_without_explicit_static_dir(
         factory=_factory(EchoModel()),
     )
     # 不传 static_dir：应自动定位内置/仓库内的前端并挂载。
-    client = TestClient(
-        create_app(manager, security=SecurityConfig(token=TEST_TOKEN))
-    )
+    client = TestClient(create_app(manager, security=SecurityConfig(token=TEST_TOKEN)))
     client.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
 
     index = client.get("/")
@@ -485,9 +479,7 @@ def test_manual_and_regenerated_title(make_client) -> None:
     session_id = _new_session(client)
     client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
 
-    put = client.put(
-        f"/sessions/{session_id}/title", json={"title": "手动标题"}
-    )
+    put = client.put(f"/sessions/{session_id}/title", json={"title": "手动标题"})
     assert put.status_code == 200
     assert put.json()["title"] == "手动标题"
     assert client.get(f"/sessions/{session_id}").json()["title"] == "手动标题"
@@ -576,9 +568,7 @@ def test_stream_title_failure_still_emits_done(make_client) -> None:
 def test_set_title_on_unknown_session_returns_404(make_client) -> None:
     client = make_client()
 
-    response = client.put(
-        "/sessions/does-not-exist/title", json={"title": "幽灵标题"}
-    )
+    response = client.put("/sessions/does-not-exist/title", json={"title": "幽灵标题"})
 
     assert response.status_code == 404
     # 不应因此冒出幽灵会话。
@@ -685,17 +675,11 @@ def test_write_with_form_content_type_rejected(tmp_path: Path) -> None:
 
 
 def test_origin_check_blocks_cross_site(tmp_path: Path) -> None:
-    client = _secure_client(
-        tmp_path, allowed_origins=("http://127.0.0.1:8000",)
-    )
-    response = client.post(
-        "/sessions", headers={"Origin": "http://evil.example"}
-    )
+    client = _secure_client(tmp_path, allowed_origins=("http://127.0.0.1:8000",))
+    response = client.post("/sessions", headers={"Origin": "http://evil.example"})
     assert response.status_code == 403
     # 同源 Origin 放行。
-    ok = client.post(
-        "/sessions", headers={"Origin": "http://127.0.0.1:8000"}
-    )
+    ok = client.post("/sessions", headers={"Origin": "http://127.0.0.1:8000"})
     assert ok.status_code == 201
 
 
@@ -707,9 +691,7 @@ def test_host_check_blocks_foreign_host(tmp_path: Path) -> None:
 
 def test_oversized_body_rejected(tmp_path: Path) -> None:
     client = _secure_client(tmp_path, max_body=10)
-    response = client.post(
-        "/sessions/demo/messages", json={"message": "x" * 100}
-    )
+    response = client.post("/sessions/demo/messages", json={"message": "x" * 100})
     assert response.status_code == 413
 
 

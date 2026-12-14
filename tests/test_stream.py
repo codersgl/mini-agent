@@ -63,9 +63,7 @@ def test_reasoning_deltas_are_emitted_before_text() -> None:
         TextDelta,
         RunFinished,
     ]
-    reasoning = "".join(
-        e.text for e in events if isinstance(e, ReasoningDelta)
-    )
+    reasoning = "".join(e.text for e in events if isinstance(e, ReasoningDelta))
     assert reasoning == "thinking"
     assert events[-1].message.content == "answer"
 

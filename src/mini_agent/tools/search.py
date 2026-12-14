@@ -117,8 +117,7 @@ class GrepTool(WorkspaceTool):
                 },
                 "include": {
                     "type": "string",
-                    "description": "Only search files matching this glob, "
-                    "e.g. '*.py'",
+                    "description": "Only search files matching this glob, e.g. '*.py'",
                 },
                 "ignore_case": {
                     "type": "boolean",
@@ -243,9 +242,7 @@ def _include_match(name: str, relative: str, include: str | None) -> bool:
     return fnmatch.fnmatch(name, include) or fnmatch.fnmatch(relative, include)
 
 
-def _format_grep(
-    results: list[str], total: int, limit: int, timed_out: bool
-) -> str:
+def _format_grep(results: list[str], total: int, limit: int, timed_out: bool) -> str:
     if not results:
         return "未找到匹配内容" if not timed_out else "未找到匹配内容（搜索已超时）"
     if total > limit:

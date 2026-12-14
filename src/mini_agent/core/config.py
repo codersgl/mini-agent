@@ -227,8 +227,7 @@ def _resolve_provider(
     api_key = os.getenv(api_key_env) or p.get("api_key", "")
     if not api_key:
         raise ConfigError(
-            f"provider {provider_name!r} 缺少 API key，"
-            f"请设置环境变量 {api_key_env}"
+            f"provider {provider_name!r} 缺少 API key，请设置环境变量 {api_key_env}"
         )
 
     return ProviderConfig(
@@ -236,9 +235,7 @@ def _resolve_provider(
         base_url=os.getenv("MINI_AGENT_BASE_URL") or p.get("base_url"),
         api_key=api_key,
         timeout=float(os.getenv("MINI_AGENT_TIMEOUT") or p.get("timeout", 60)),
-        max_retries=int(
-            os.getenv("MINI_AGENT_MAX_RETRIES") or p.get("max_retries", 2)
-        ),
+        max_retries=int(os.getenv("MINI_AGENT_MAX_RETRIES") or p.get("max_retries", 2)),
     )
 
 
@@ -261,8 +258,8 @@ def load_settings(
     providers_raw: dict[str, Any] = raw.get("providers", {})
     agent_raw: dict[str, Any] = raw.get("agent", {})
 
-    provider_name = (
-        os.getenv("MINI_AGENT_PROVIDER") or agent_raw.get("provider", "deepseek")
+    provider_name = os.getenv("MINI_AGENT_PROVIDER") or agent_raw.get(
+        "provider", "deepseek"
     )
     provider = _resolve_provider(provider_name, providers_raw)
 
@@ -278,8 +275,7 @@ def load_settings(
         system_prompt = f"{system_prompt}\n\n{agents_prompt}"
 
     reasoning_effort = normalize_reasoning_effort(
-        os.getenv("MINI_AGENT_REASONING_EFFORT")
-        or agent_raw.get("reasoning_effort")
+        os.getenv("MINI_AGENT_REASONING_EFFORT") or agent_raw.get("reasoning_effort")
     )
     # 显式配置（环境变量或配置文件）优先；未配置时按模型名推断真实窗口，
     # 而不是用固定的默认值，避免 deepseek-flash 这类大窗口模型显示失真。

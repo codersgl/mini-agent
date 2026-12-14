@@ -138,9 +138,7 @@ def test_missing_agents_md_keeps_system_prompt(config_dir: Path) -> None:
 
 
 def test_empty_agents_md_is_ignored(config_dir: Path) -> None:
-    settings = _load_in_dir(
-        config_dir, {"config.toml": CONFIG, "AGENTS.md": "  \n"}
-    )
+    settings = _load_in_dir(config_dir, {"config.toml": CONFIG, "AGENTS.md": "  \n"})
 
     assert settings.agent.system_prompt == "hi"
 
@@ -149,9 +147,7 @@ def test_env_prompt_overrides_base_but_agents_md_still_applies(
     config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MINI_AGENT_SYSTEM_PROMPT", "env")
-    settings = _load_in_dir(
-        config_dir, {"config.toml": CONFIG, "AGENTS.md": "rules"}
-    )
+    settings = _load_in_dir(config_dir, {"config.toml": CONFIG, "AGENTS.md": "rules"})
 
     assert settings.agent.system_prompt == "env\n\nrules"
 
@@ -226,9 +222,9 @@ def test_default_context_window_lookup() -> None:
 
 
 def test_context_window_derived_from_model_when_omitted(tmp_path: Path) -> None:
-    config = CONFIG.replace(
-        'model = "test-model"', 'model = "deepseek-flash"'
-    ).replace("context_window = 32000\n", "")
+    config = CONFIG.replace('model = "test-model"', 'model = "deepseek-flash"').replace(
+        "context_window = 32000\n", ""
+    )
     settings = load_settings(_write_config(tmp_path, config))
 
     assert settings.agent.context_window == 1_048_576
@@ -285,7 +281,6 @@ def test_user_config_wins_over_bundled_default(
     settings = load_settings()
 
     assert settings.model.model_name == "test-model"
-
 
 
 def test_shell_environment_policy_defaults_empty(tmp_path: Path) -> None:

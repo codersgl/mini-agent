@@ -49,9 +49,7 @@ class SqliteHistoryStore:
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
         """兼容旧库：为已存在的表补上 title 列。"""
-        columns = {
-            row[1] for row in conn.execute("PRAGMA table_info(session_history)")
-        }
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(session_history)")}
         if "title" not in columns:
             conn.execute("ALTER TABLE session_history ADD COLUMN title TEXT")
 
