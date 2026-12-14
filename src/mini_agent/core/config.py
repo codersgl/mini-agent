@@ -153,6 +153,9 @@ class Settings:
     shell_env_policy: dict[str, Any] = field(default_factory=dict)
     # 网页搜索/抓取的配置（``[web_search]``）。
     web: WebSearchConfig = field(default_factory=WebSearchConfig)
+    # 允许创建为工作区的父目录白名单（``[workspace] allowed_roots``）。
+    # 为空表示不限制（任意已存在目录都能作为工作区，适合本地单人使用）。
+    workspace_allowed_roots: list[Path] = field(default_factory=list)
 
 
 def _parse_shell_env_policy(raw: Any) -> dict[str, Any]:
@@ -193,6 +196,20 @@ def _parse_web_search(raw: Any) -> WebSearchConfig:
     _apply_web_strings(config, raw)
     _apply_web_numbers(config, raw)
     return config
+
+
+def _parse_workspace_allowed_roots(raw: Any) -> list[Path]:
+    """解析 ``[workspace] allowed_roots`` 为路径列表；缺省/非法项目忽略。"""
+    if not isinstance(raw, dict):
+        return []
+    roots = raw.get("allowed_roots")
+    if not isinstance(roots, list):
+        return []
+    return [
+        Path(str(item)).expanduser()
+        for item in roots
+        if isinstance(item, str) and item.strip()
+    ]
 
 
 def _apply_web_strings(config: WebSearchConfig, raw: dict[str, Any]) -> None:
@@ -421,4 +438,5 @@ def load_settings(
         context_window_explicit=context_window_explicit,
         shell_env_policy=_parse_shell_env_policy(raw.get("shell_environment_policy")),
         web=_parse_web_search(raw.get("web_search")),
+        workspace_allowed_roots=_parse_workspace_allowed_roots(raw.get("workspace")),
     )

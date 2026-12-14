@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 
 from .core.agent import Agent
 from .core.config import (
@@ -11,6 +12,7 @@ from .core.config import (
     ProviderConfig,
     Settings,
     default_context_window,
+    load_agents_prompt,
     load_settings,
 )
 from .core.errors import ConfigError
@@ -115,19 +117,42 @@ def _register_web_tools(tools: ToolRegistry, settings: Settings) -> None:
     )
 
 
+def _workspace_agents_prompt(workspace_root: Path | None) -> str | None:
+    """读取某工作区根目录下的 ``AGENTS.md``（按目录信任，非交互默认不加载）。
+
+    启动目录（``cwd``）的 ``AGENTS.md`` 已由 :func:`load_settings` 合入基础提示词，
+    这里对与 ``cwd`` 相同的工作区直接跳过，避免重复追加。
+    """
+    root = (workspace_root or Path.cwd()).expanduser().resolve()
+    if root == Path.cwd().resolve():
+        return None
+    return load_agents_prompt(root, trusted=None)
+
+
 def build_agent(
     settings: Settings | None = None,
     *,
     history: Sequence[Context] | None = None,
+    workspace_root: Path | None = None,
 ) -> Agent:
     settings = settings or load_settings()
-    tools = default_registry(env_policy=settings.shell_env_policy)
+    tools = default_registry(env_policy=settings.shell_env_policy, root=workspace_root)
     _register_web_tools(tools, settings)
     model = OpenAICompatibleModel(config=settings.model, tools=tools)
 
     agent_config = settings.agent
-    detected = _detected_context_window(
-        model, settings.model.provider.base_url, settings.model.model_name
+    # 每个工作区各自加载其 AGENTS.md（受信任目录才加载），实现项目级指令隔离。
+    if agents_prompt := _workspace_agents_prompt(workspace_root):
+        agent_config = replace(
+            agent_config,
+            system_prompt=f"{agent_config.system_prompt}\n\n{agents_prompt}",
+        )
+    detected = (
+        None
+        if settings.context_window_explicit
+        else _detected_context_window(
+            model, settings.model.provider.base_url, settings.model.model_name
+        )
     )
     window = effective_context_window(settings, detected)
     if window != agent_config.context_window:

@@ -37,3 +37,8 @@ compact_keep_recent = 4
 # default_count = 5            # web_search 默认返回条数（1-50）
 # max_content_chars = 20000    # 单条结果正文截断上限
 # max_fetch_chars = 50000      # 单页 fetch 正文截断上限
+
+# 工作区：会话按工作区分组，每个工作区的目录即其会话文件/Shell 工具的根目录。
+# allowed_roots 是允许创建为工作区的父目录白名单；留空表示不限制（任意已存在目录）。
+# [workspace]
+# allowed_roots = ["~/projects"]

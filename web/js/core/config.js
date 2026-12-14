@@ -2,6 +2,8 @@
 
 export const STORAGE_KEYS = {
   session: "mini-agent:session",
+  workspace: "mini-agent:workspace",
+  collapsedWorkspaces: "mini-agent:collapsed-workspaces",
   theme: "mini-agent:theme",
   reasoning: "mini-agent:reasoning",
   sendMode: "mini-agent:send-mode",

@@ -23,9 +23,13 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `POST /sessions` | 创建会话，返回 `session_id`（首次发消息时才构造 Agent） |
-| `GET /sessions` | 按最近更新时间倒序列出所有会话 `{session_id, title, updated_at}` |
-| `GET /sessions/{id}` | 读取会话信息 `{session_id, title}` |
+| `POST /sessions` | 创建会话，返回 `{session_id, workspace_id}`；可选 `?workspace_id=` 指定工作区（缺省归默认工作区，未知工作区 404） |
+| `GET /sessions` | 按最近更新时间倒序列出所有会话 `{session_id, title, updated_at, workspace_id}` |
+| `GET /sessions/{id}` | 读取会话信息 `{session_id, title, workspace_id}` |
+| `GET /workspaces` | 列出工作区 `{id, name, root, created_at, updated_at}` |
+| `POST /workspaces` | 新建工作区 `{name, root}`（目录须存在且为目录，如配置了 `allowed_roots` 还须在其下；否则 400） |
+| `PATCH /workspaces/{id}` | 重命名工作区 `{name}` |
+| `DELETE /workspaces/{id}` | 删除工作区并**级联删除其下所有会话**，返回 204；不存在返回 404 |
 | `PUT /sessions/{id}/title` | 手动设置会话标题 `{title}`（空标题返回 400，会话不存在返回 404） |
 | `POST /sessions/{id}/title` | 根据首条用户消息重新生成标题并返回 |
 | `POST /sessions/{id}/messages` | 发送消息，返回回复、完整上下文、`usage` 与 `title` |
@@ -37,6 +41,24 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `POST /sessions/{id}/compact` | 压缩上下文，返回前后用量与最新消息 |
 | `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
 | `DELETE /sessions/{id}` | 删除会话（历史与标题一并清除），返回 204；会话不存在返回 404 |
+
+## 工作区（会话分组 + 工具根目录）
+
+- 一个**工作区** = 一个项目目录 + 一组会话。会话在创建时归属某个工作区（缺省为“默认
+  工作区”，其根目录为服务启动目录），此后固定不变。
+- 工作区的 `root` 会作为该工作区下所有会话的文件工具（`read_file` / `write_file` /
+  `edit_file` / `list_dir` / `glob` / `grep`）与 `bash` 的工作目录；文件工具仍会拒绝
+  访问 `root` 之外的路径。
+- **注意**：`bash` 以 `root` 为 cwd，但拥有与进程相同的权限，可 `cd` 出去或访问绝对
+  路径，因此“工作区”只是**工作目录约束**，不是沙箱隔离；需要隔离请用容器
+  （见 `docs/container.md`）。
+- 删除工作区会级联删除其下所有会话（前端有二次确认）。
+- 会话切换模型（`PATCH /sessions/{id}/settings`）不影响其工作区与工具根目录。
+- **按工作区分别加载 `AGENTS.md`**：会话构造 Agent 时会读取其工作区根目录下的
+  `AGENTS.md` 追加到系统提示词——但**仅当该目录已被信任**（记于
+  `~/.mini-agent/trust.json`）。默认工作区（启动目录）沿用 `--trust-here` / 原有信任表；
+  其它工作区可用 `mini-agent-web --trust-workspace <DIR>`（可重复）在启动时信任，或事先
+  在该目录运行一次 `mini-agent --trust-here`。未信任目录不加载，避免仓库内容注入。
 
 ## 发送消息的请求体
 

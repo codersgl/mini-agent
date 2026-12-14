@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .base import ToolRegistry
@@ -233,8 +234,8 @@ def _as_positive_int(value: object, name: str, default: int | None = None) -> in
     return value
 
 
-def register_files(registry: ToolRegistry) -> None:
-    registry.register(ReadFileTool())
-    registry.register(WriteFileTool())
-    registry.register(EditFileTool())
-    registry.register(ListDirTool())
+def register_files(registry: ToolRegistry, root: Path | None = None) -> None:
+    registry.register(ReadFileTool(root=root) if root else ReadFileTool())
+    registry.register(WriteFileTool(root=root) if root else WriteFileTool())
+    registry.register(EditFileTool(root=root) if root else EditFileTool())
+    registry.register(ListDirTool(root=root) if root else ListDirTool())

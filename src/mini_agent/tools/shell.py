@@ -155,6 +155,11 @@ def _terminate(proc: subprocess.Popen[str]) -> None:
 
 
 def register_shell(
-    registry: ToolRegistry, env_policy: dict[str, Any] | None = None
+    registry: ToolRegistry,
+    env_policy: dict[str, Any] | None = None,
+    root: Path | None = None,
 ) -> None:
-    registry.register(BashTool(env_policy=env_policy))
+    kwargs: dict[str, Any] = {"env_policy": env_policy}
+    if root is not None:
+        kwargs["root"] = root
+    registry.register(BashTool(**kwargs))

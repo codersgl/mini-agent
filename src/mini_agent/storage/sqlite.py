@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
-from ..core.history import SessionSummary
+from ..core.history import SessionSummary, Workspace
 from ..core.messages import Context
 
 _SCHEMA = """
@@ -20,6 +20,14 @@ CREATE TABLE IF NOT EXISTS session_history (
     session_id TEXT PRIMARY KEY,
     messages TEXT NOT NULL,
     title TEXT,
+    workspace_id TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    root TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )
 """
@@ -36,7 +44,7 @@ class SqliteHistoryStore:
             # NORMAL 同步在 WAL 下兼顾性能与崩溃安全。
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
-            conn.execute(_SCHEMA)
+            conn.executescript(_SCHEMA)
             self._migrate(conn)
             conn.commit()
 
@@ -48,10 +56,12 @@ class SqliteHistoryStore:
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
-        """兼容旧库：为已存在的表补上 title 列。"""
+        """兼容旧库：补齐 title / workspace_id 列（workspaces 表由 _SCHEMA 建好）。"""
         columns = {row[1] for row in conn.execute("PRAGMA table_info(session_history)")}
         if "title" not in columns:
             conn.execute("ALTER TABLE session_history ADD COLUMN title TEXT")
+        if "workspace_id" not in columns:
+            conn.execute("ALTER TABLE session_history ADD COLUMN workspace_id TEXT")
 
     def load(self, session_id: str) -> list[Context]:
         with closing(self._connect()) as conn:
@@ -113,13 +123,18 @@ class SqliteHistoryStore:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
-                SELECT session_id, title, updated_at
+                SELECT session_id, title, updated_at, workspace_id
                 FROM session_history
                 ORDER BY updated_at DESC, session_id ASC
                 """
             ).fetchall()
         return [
-            SessionSummary(session_id=row[0], title=row[1], updated_at=row[2])
+            SessionSummary(
+                session_id=row[0],
+                title=row[1],
+                updated_at=row[2],
+                workspace_id=row[3],
+            )
             for row in rows
         ]
 
@@ -129,3 +144,95 @@ class SqliteHistoryStore:
                 "DELETE FROM session_history WHERE session_id = ?",
                 (session_id,),
             )
+
+    # —— 工作区 ——
+    def list_workspaces(self) -> list[Workspace]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT id, name, root, created_at, updated_at
+                FROM workspaces
+                ORDER BY rowid ASC
+                """
+            ).fetchall()
+        return [self._workspace_from_row(row) for row in rows]
+
+    def get_workspace(self, workspace_id: str) -> Workspace | None:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT id, name, root, created_at, updated_at
+                FROM workspaces WHERE id = ?
+                """,
+                (workspace_id,),
+            ).fetchone()
+        return self._workspace_from_row(row) if row is not None else None
+
+    def create_workspace(self, workspace_id: str, name: str, root: str) -> Workspace:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO workspaces (id, name, root, updated_at)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                """,
+                (workspace_id, name, root),
+            )
+        return Workspace(id=workspace_id, name=name, root=root)
+
+    def rename_workspace(self, workspace_id: str, name: str) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                UPDATE workspaces
+                SET name = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (name, workspace_id),
+            )
+
+    def delete_workspace(self, workspace_id: str) -> list[str]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT session_id FROM session_history WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchall()
+        removed = [row[0] for row in rows]
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "DELETE FROM session_history WHERE workspace_id = ?",
+                (workspace_id,),
+            )
+            conn.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,))
+        return removed
+
+    def get_session_workspace(self, session_id: str) -> str | None:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT workspace_id FROM session_history WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return row[0] if row is not None else None
+
+    def set_session_workspace(self, session_id: str, workspace_id: str | None) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO session_history
+                    (session_id, messages, workspace_id, updated_at)
+                VALUES (?, '[]', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    workspace_id = excluded.workspace_id
+                """,
+                (session_id, workspace_id),
+            )
+
+    @staticmethod
+    def _workspace_from_row(row: object) -> Workspace:
+        id_, name, root, created_at, updated_at = row  # type: ignore[misc]
+        return Workspace(
+            id=id_,
+            name=name,
+            root=root,
+            created_at=created_at,
+            updated_at=updated_at,
+        )

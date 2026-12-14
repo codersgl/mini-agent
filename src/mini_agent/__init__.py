@@ -24,7 +24,7 @@ from .core.events import (
     ToolCallFinished,
     ToolCallStarted,
 )
-from .core.history import HistoryStore, InMemoryHistoryStore, SessionSummary
+from .core.history import HistoryStore, InMemoryHistoryStore, SessionSummary, Workspace
 from .core.messages import (
     AssistantMessage,
     Context,
@@ -92,6 +92,7 @@ __all__ = [
     "ToolRequest",
     "ToolResponse",
     "UserMessage",
+    "Workspace",
     "build_agent",
     "default_registry",
     "load_settings",

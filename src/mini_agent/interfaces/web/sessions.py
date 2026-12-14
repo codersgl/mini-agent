@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ...bootstrap import build_agent, build_model
 from ...core.agent import Agent
 from ...core.config import Settings
 from ...core.errors import ConfigError, MiniAgentError
-from ...core.history import HistoryStore, SessionSummary
+from ...core.history import HistoryStore, SessionSummary, Workspace
 from ...core.model import ChatModel
 from ...tools import ToolRegistry
 
@@ -42,6 +44,8 @@ class SessionManager:
         settings: Settings | None = None,
         factory: AgentFactory = build_agent,
         model_builder: ModelBuilder | None = None,
+        default_workspace_root: Path | None = None,
+        allowed_workspace_roots: Sequence[Path] | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
@@ -49,6 +53,8 @@ class SessionManager:
         self._model_builder = model_builder
         self._sessions: dict[str, Session] = {}
         self._guard = threading.Lock()
+        self._default_root = Path(default_workspace_root or Path.cwd())
+        self._allowed_roots = [Path(p) for p in (allowed_workspace_roots or [])]
 
     @property
     def settings(self) -> Settings | None:
@@ -63,6 +69,7 @@ class SessionManager:
                 agent = self._factory(
                     settings=self._settings,
                     history=self._store.load(session_id),
+                    workspace_root=self._workspace_root_for_session(session_id),
                 )
                 session = self._sessions[session_id] = Session(agent=agent)
             return session
@@ -93,14 +100,119 @@ class SessionManager:
         agent.set_model(model, context_window=window)
         return agent
 
-    def create(self, session_id: str) -> None:
+    def create(self, session_id: str, workspace_id: str | None = None) -> None:
         """持久化一个空会话，使其立刻出现在会话列表中。
 
         新建会话后、首个消息尚未产生前，若不落盘，``GET /sessions`` 就看不到它；
         此时一旦切换到别的会话，就再也回不到这个新会话（看起来“凭空消失”）。
         这里先写入一条空历史，保证新会话从创建那一刻起就可见、可切换。
+
+        ``workspace_id`` 省略时归入默认工作区（首个工作区）。会话一旦创建就固定
+        其工作区，工作区决定该会话文件/Shell 工具的根目录。
         """
+        if workspace_id is None:
+            workspace_id = self.default_workspace_id()
         self._store.save(session_id, [])
+        if workspace_id is not None:
+            self._store.set_session_workspace(session_id, workspace_id)
+
+    # —— 工作区（会话分组 + 工具根目录）——
+
+    def _workspace_root_for_session(self, session_id: str) -> Path:
+        workspace_id = self._store.get_session_workspace(session_id)
+        if workspace_id:
+            workspace = self._store.get_workspace(workspace_id)
+            if workspace is not None:
+                return Path(workspace.root)
+        return self._default_root
+
+    def list_workspaces(self) -> list[Workspace]:
+        return self._store.list_workspaces()
+
+    def get_workspace(self, workspace_id: str) -> Workspace | None:
+        return self._store.get_workspace(workspace_id)
+
+    def get_session_workspace(self, session_id: str) -> str | None:
+        return self._store.get_session_workspace(session_id)
+
+    def rename_workspace(self, workspace_id: str, name: str) -> bool:
+        cleaned = (name or "").strip()
+        if not cleaned or self._store.get_workspace(workspace_id) is None:
+            return False
+        self._store.rename_workspace(workspace_id, cleaned)
+        return True
+
+    def _default_workspace_name(self) -> str:
+        """默认工作区按目录名命名（比“默认工作区”更贴近实际项目）。"""
+        return self._default_root.resolve().name or "默认工作区"
+
+    def default_workspace_id(self) -> str:
+        """首个工作区即默认工作区；一个都没有时按默认根目录补建。"""
+        workspaces = self._store.list_workspaces()
+        if workspaces:
+            return workspaces[0].id
+        default = self._create_workspace_record(
+            self._default_workspace_name(), self._default_root.resolve()
+        )
+        return default.id
+
+    def bootstrap_workspaces(self) -> str:
+        """确保至少有一个工作区，并把历史遗留（无所属）会话迁入默认工作区。
+
+        在服务启动时调用：旧库升级后 ``workspace_id`` 为空的行会归到默认工作区，
+        从而新前端能按工作区分组显示它们。若库中已有一个早先自动创建、仍叫
+        “默认工作区”且根目录等于启动目录的工作区，则顺带按目录名重命名，避免
+        前端一直显示无意义的“默认工作区”。
+        """
+        workspaces = self._store.list_workspaces()
+        if workspaces:
+            default = workspaces[0]
+            # 早先版本自动创建的工作区被写死叫“默认工作区”。这里按它**自身根目录**
+            # 的目录名重命名（不绑定服务器启动目录，避免从别处启动时改名失败）。
+            if len(workspaces) == 1 and default.name == "默认工作区":
+                name = Path(default.root).resolve().name or "默认工作区"
+                if name != default.name:
+                    self._store.rename_workspace(default.id, name)
+                    default = self._store.get_workspace(default.id) or default
+        else:
+            default = self._create_workspace_record(
+                self._default_workspace_name(), self._default_root.resolve()
+            )
+        for summary in self._store.list_sessions():
+            if summary.workspace_id is None:
+                self._store.set_session_workspace(summary.session_id, default.id)
+        return default.id
+
+    def create_workspace(self, name: str, root: str | Path) -> Workspace:
+        """新建工作区：校验目录存在且（如配置了白名单）在白名单内。"""
+        cleaned = (name or "").strip() or "未命名工作区"
+        path = Path(str(root)).expanduser()
+        if not path.is_absolute():
+            path = self._default_root / path
+        path = path.resolve()
+        if not path.exists() or not path.is_dir():
+            raise ConfigError(f"工作区目录不存在或不是目录: {root}")
+        if self._allowed_roots and not any(
+            path == allowed or path.is_relative_to(allowed)
+            for allowed in self._allowed_roots
+        ):
+            allowed = "、".join(str(item) for item in self._allowed_roots)
+            raise ConfigError(f"工作区目录必须位于允许范围内: {allowed}")
+        return self._create_workspace_record(cleaned, path)
+
+    def _create_workspace_record(self, name: str, path: Path) -> Workspace:
+        workspace_id = uuid.uuid4().hex
+        return self._store.create_workspace(workspace_id, name, str(path))
+
+    def delete_workspace(self, workspace_id: str) -> bool:
+        """删除工作区及其下所有会话；返回工作区是否存在过。"""
+        if self._store.get_workspace(workspace_id) is None:
+            return False
+        with self._guard:
+            removed = self._store.delete_workspace(workspace_id)
+            for session_id in removed:
+                self._sessions.pop(session_id, None)
+        return True
 
     def discard_if_empty(self, session_id: str) -> bool:
         """若会话没有任何非 system 消息则删除它，返回是否真的删除。

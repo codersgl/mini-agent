@@ -8,6 +8,7 @@ import { readStorage, removeStorage, writeStorage } from "../core/storage.js";
 import { clearPending } from "../ui/attachments.js";
 import { focusInput, hasDraft, restoreDraft, saveDraft } from "../ui/composer.js";
 import { refreshContextUsage, showContextFor } from "../ui/context.js";
+import { confirmModal, formModal } from "../ui/modal.js";
 import { refundQueueToSession } from "../ui/queue.js";
 import { showStoredReasoning, syncReasoning } from "../ui/reasoning.js";
 import { closeSettings, syncModel } from "../ui/settings.js";
@@ -24,6 +25,12 @@ import { appendErrorBlock, clearMessages } from "./messages.js";
 import { removeView, showView } from "./views.js";
 
 export async function bootstrapSession() {
+  // 先拉取工作区列表：侧栏按工作区分组、新建会话都要用到。
+  try {
+    await loadWorkspaces();
+  } catch (error) {
+    console.debug("无法获取工作区列表", error);
+  }
   const stored = readStorage(STORAGE_KEYS.session);
   if (stored) {
     state.sessionId = stored;
@@ -56,11 +63,25 @@ export async function bootstrapSession() {
   }
 }
 
-export async function createNewSession({ greeting = true, replaces = null } = {}) {
+export async function createNewSession({
+  greeting = true,
+  replaces = null,
+  workspaceId = state.workspaceId,
+} = {}) {
   closeSettings();
-  const path = replaces
-    ? `/sessions?replaces=${encodeURIComponent(replaces)}`
-    : "/sessions";
+  if (!workspaceId) {
+    await loadWorkspaces();
+    workspaceId = state.workspaceId;
+  }
+  const params = new URLSearchParams();
+  if (replaces) {
+    params.set("replaces", replaces);
+  }
+  if (workspaceId) {
+    params.set("workspace_id", workspaceId);
+  }
+  const query = params.toString();
+  const path = query ? `/sessions?${query}` : "/sessions";
   const response = await api(path, { method: "POST" });
   const data = await response.json();
   if (!data || !data.session_id) {
@@ -68,6 +89,10 @@ export async function createNewSession({ greeting = true, replaces = null } = {}
   }
 
   state.sessionId = data.session_id;
+  if (data.workspace_id) {
+    state.workspaceId = data.workspace_id;
+    writeStorage(STORAGE_KEYS.workspace, data.workspace_id);
+  }
   writeStorage(STORAGE_KEYS.session, state.sessionId);
   setSessionLabel(state.sessionId);
   showView(state.sessionId);
@@ -229,6 +254,11 @@ export async function applyServerTitle(sessionId) {
   try {
     const response = await api(`/sessions/${encodeURIComponent(sessionId)}`);
     const data = await response.json();
+    // 跟随当前会话所属工作区，保证「新对话」落在正在查看的工作区里。
+    if (data && data.workspace_id) {
+      state.workspaceId = data.workspace_id;
+      writeStorage(STORAGE_KEYS.workspace, data.workspace_id);
+    }
     // 仅在仍停留在该会话时更新顶栏，避免异步返回时覆盖别的会话标题。
     if (data && data.title && sessionId === state.sessionId) {
       applyTitle(data.title);
@@ -238,15 +268,36 @@ export async function applyServerTitle(sessionId) {
   }
 }
 
-/* 侧栏历史列表：拉取所有会话并按最近更新时间渲染。 */
+/* 工作区列表：拉取并同步当前选中的工作区（优先沿用已选 / 上次选中 / 第一个）。 */
+export async function loadWorkspaces() {
+  const response = await api("/workspaces");
+  const workspaces = await response.json();
+  state.workspaces = Array.isArray(workspaces) ? workspaces : [];
+  const stored = readStorage(STORAGE_KEYS.workspace);
+  const current =
+    state.workspaces.find((item) => item.id === state.workspaceId)?.id ||
+    state.workspaces.find((item) => item.id === stored)?.id ||
+    state.workspaces[0]?.id ||
+    null;
+  state.workspaceId = current;
+  if (current) {
+    writeStorage(STORAGE_KEYS.workspace, current);
+  }
+  return state.workspaces;
+}
+
+/* 侧栏历史列表：拉取所有会话并按工作区分组渲染。 */
 export async function refreshSessionList() {
   if (!els.sessionList) {
     return null;
   }
   try {
+    if (!state.workspaces.length) {
+      await loadWorkspaces();
+    }
     const response = await api("/sessions");
     const sessions = await response.json();
-    renderSessionList(sessions);
+    renderSessionList(sessions, state.workspaces);
     return sessions;
   } catch (error) {
     console.debug("无法获取会话列表", error);
@@ -268,7 +319,31 @@ export function scheduleRefreshSessionList(delay = 120) {
   }, delay);
 }
 
-function renderSessionList(sessions) {
+/* 折叠的工作区 id 集合（持久化到 localStorage）。 */
+function readCollapsedWorkspaces() {
+  try {
+    const raw = readStorage(STORAGE_KEYS.collapsedWorkspaces);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function toggleCollapsedWorkspace(workspaceId) {
+  const collapsed = readCollapsedWorkspaces();
+  if (collapsed.has(workspaceId)) {
+    collapsed.delete(workspaceId);
+  } else {
+    collapsed.add(workspaceId);
+  }
+  writeStorage(
+    STORAGE_KEYS.collapsedWorkspaces,
+    JSON.stringify([...collapsed]),
+  );
+}
+
+function renderSessionList(sessions, workspaces) {
   const list = els.sessionList;
   if (!list) {
     return;
@@ -282,23 +357,335 @@ function renderSessionList(sessions) {
   const serverIds = new Set(serverList.map((item) => item.session_id));
 
   // 兜底：当前会话 / 正在生成的会话若服务端暂时没列出（例如刚落盘的空会话），
-  // 本地也补一行，避免切换后“凭空消失”。
+  // 本地也补一行，避免切换后“凭空消失”。其工作区按当前选择推断。
   const extras = [];
   const candidates = [...streamingSessionIds(), state.sessionId];
   for (const id of candidates) {
     if (id && !serverIds.has(id) && !extras.some((item) => item.session_id === id)) {
-      extras.push({ session_id: id, title: null, updated_at: null });
+      extras.push({
+        session_id: id,
+        title: null,
+        updated_at: null,
+        workspace_id: state.workspaceId,
+      });
+    }
+  }
+  const merged = [...extras, ...serverList];
+
+  // 把会话按工作区归类；空工作区稍后按规则决定是否展示。
+  const groups = Array.isArray(workspaces) && workspaces.length ? workspaces : [];
+  const buckets = new Map(groups.map((item) => [item.id, []]));
+  const orphans = [];
+  for (const item of merged) {
+    const ws = item.workspace_id;
+    if (ws && buckets.has(ws)) {
+      buckets.get(ws).push(item);
+    } else {
+      orphans.push(item);
     }
   }
 
-  const merged = [...extras, ...serverList];
-  if (merged.length === 0) {
-    return;
+  const collapsed = readCollapsedWorkspaces();
+  // 空工作区自动隐藏：仅保留有会话的、当前所在的、或唯一的工作区。
+  const visibleGroups = groups.filter((workspace) => {
+    const rows = buckets.get(workspace.id) || [];
+    if (rows.length) {
+      return true;
+    }
+    return workspace.id === state.workspaceId || groups.length === 1;
+  });
+
+  for (const workspace of visibleGroups) {
+    const rows = buckets.get(workspace.id) || [];
+    list.append(
+      buildWorkspaceGroup(workspace, rows, {
+        collapsed: collapsed.has(workspace.id),
+      }),
+    );
+  }
+  if (orphans.length) {
+    list.append(
+      buildWorkspaceGroup(
+        { id: null, name: "未分组", root: null },
+        orphans,
+        { manageable: false, collapsed: false },
+      ),
+    );
+  }
+  // 极端兜底：没有任何工作区却有会话，也要能看到它们。
+  if (!groups.length && !orphans.length && merged.length) {
+    for (const item of merged) {
+      list.append(buildSessionRow(item));
+    }
   }
 
-  for (const item of merged) {
-    list.append(buildSessionRow(item));
+  // 「新对话」固定落在当前工作区：把目标写进提示，避免与工作区「＋」混淆。
+  if (els.newChat) {
+    const active = groups.find((item) => item.id === state.workspaceId);
+    els.newChat.title = active
+      ? `在当前工作区「${active.name}」新建对话`
+      : "新建对话";
   }
+}
+
+/* 单个工作区分组：文件夹图标 + 名称 + 会话数 + hover 操作（新建对话 / 删除）。 */
+function buildWorkspaceGroup(
+  workspace,
+  sessions,
+  { manageable = true, collapsed = false } = {},
+) {
+  const group = document.createElement("section");
+  group.className = "workspace-group";
+  if (workspace.id && workspace.id === state.workspaceId) {
+    group.classList.add("active-workspace");
+  }
+  if (collapsed) {
+    group.classList.add("collapsed");
+  }
+
+  const header = document.createElement("div");
+  header.className = "workspace-header";
+
+  let chevron = null;
+  if (workspace.id) {
+    chevron = document.createElement("button");
+    chevron.type = "button";
+    chevron.className = "workspace-chevron";
+    chevron.setAttribute("aria-label", collapsed ? "展开工作区" : "收起工作区");
+    chevron.title = collapsed ? "展开" : "收起";
+    chevron.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M9 6l6 6-6 6"/></svg>';
+    chevron.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleCollapsedWorkspace(workspace.id);
+      refreshSessionList();
+    });
+  }
+
+  const icon = document.createElement("span");
+  icon.className = "workspace-icon";
+  icon.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>' +
+    "</svg>";
+
+  const name = document.createElement("span");
+  name.className = "workspace-name";
+  name.textContent = workspace.name || "未命名工作区";
+  name.title = workspace.root
+    ? `${workspace.root} · 双击重命名`
+    : "双击重命名";
+  if (manageable && workspace.id) {
+    name.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      renameWorkspacePrompt(workspace);
+    });
+  }
+
+  const count = document.createElement("span");
+  count.className = "workspace-count";
+  count.textContent = String(sessions.length);
+
+  const actions = document.createElement("div");
+  actions.className = "workspace-actions";
+
+  if (workspace.id) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "workspace-action";
+    add.title = "在此工作区新建对话";
+    add.setAttribute("aria-label", "在此工作区新建对话");
+    add.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+    add.addEventListener("click", (event) => {
+      event.stopPropagation();
+      startChatInWorkspace(workspace.id);
+    });
+    actions.append(add);
+  }
+
+  if (manageable && workspace.id) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "workspace-action danger";
+    remove.title = "删除工作区";
+    remove.setAttribute("aria-label", "删除工作区");
+    remove.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12"/></svg>';
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
+      deleteWorkspacePrompt(workspace);
+    });
+    actions.append(remove);
+  }
+
+  header.append(...(chevron ? [chevron] : []), icon, name, count, actions);
+
+  const body = document.createElement("div");
+  body.className = "workspace-sessions";
+  if (sessions.length) {
+    for (const item of sessions) {
+      body.append(buildSessionRow(item));
+    }
+  } else {
+    const empty = document.createElement("div");
+    empty.className = "workspace-empty";
+    empty.textContent = "暂无会话";
+    body.append(empty);
+  }
+
+  group.append(header, body);
+  return group;
+}
+
+/* 在指定工作区里新建对话（若当前会话是空的则顺手替换）。 */
+async function startChatInWorkspace(workspaceId) {
+  closeSidebar();
+  state.workspaceId = workspaceId;
+  writeStorage(STORAGE_KEYS.workspace, workspaceId);
+  const previous = state.sessionId;
+  saveDraft(previous);
+  refundQueueToSession(previous);
+  const replaces =
+    previous && !hasDraft(previous) && !isStreaming(previous) ? previous : null;
+  try {
+    await createNewSession({ replaces, workspaceId });
+  } catch (error) {
+    markConnectionError(error);
+    toast(`创建会话失败：${error.message}`, "error");
+  }
+}
+
+/* 从路径里取末段作为默认工作区名。 */
+function basenameOf(path) {
+  const parts = String(path || "")
+    .split(/[\\/]+/)
+    .filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : "工作区";
+}
+
+export async function createWorkspace(name, root) {
+  const response = await api("/workspaces", {
+    method: "POST",
+    body: JSON.stringify({ name, root }),
+  });
+  return response.json();
+}
+
+/* 双击工作区名重命名（应用内弹窗）。 */
+async function renameWorkspacePrompt(workspace) {
+  const values = await formModal({
+    title: "重命名工作区",
+    submitText: "保存",
+    fields: [
+      {
+        name: "name",
+        label: "名称",
+        value: workspace.name || "",
+        required: true,
+      },
+    ],
+    onSubmit: async (input) => {
+      if (input.name === workspace.name) {
+        return;
+      }
+      await api(`/workspaces/${encodeURIComponent(workspace.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: input.name }),
+      });
+    },
+  });
+  if (!values) {
+    return;
+  }
+  await loadWorkspaces();
+  await refreshSessionList();
+  if (values.name !== workspace.name) {
+    toast("已重命名工作区");
+  }
+}
+
+/* 顶部「新建工作区」：应用内弹窗填写目录与名称，创建后切过去并开一个新对话。 */
+export async function promptAndCreateWorkspace() {
+  closeSidebar();
+  let created = null;
+  const values = await formModal({
+    title: "新建工作区",
+    submitText: "创建",
+    fields: [
+      {
+        name: "root",
+        label: "目录",
+        placeholder: "绝对路径，或相对于启动目录",
+        required: true,
+      },
+      { name: "name", label: "名称（留空则用目录名）", placeholder: "" },
+    ],
+    onSubmit: async (input) => {
+      created = await createWorkspace(
+        input.name || basenameOf(input.root),
+        input.root,
+      );
+    },
+  });
+  if (!values || !created) {
+    return;
+  }
+  await loadWorkspaces();
+  state.workspaceId = created.id;
+  writeStorage(STORAGE_KEYS.workspace, created.id);
+  toast("已新建工作区");
+  await startChatInWorkspace(created.id);
+}
+
+/* 删除工作区：应用内二次确认后级联删除其下所有会话。 */
+async function deleteWorkspacePrompt(workspace) {
+  const ok = await confirmModal({
+    title: "删除工作区",
+    message: `确定删除工作区「${workspace.name || "未命名工作区"}」及其下所有会话？此操作不可撤销。`,
+    confirmText: "删除",
+    danger: true,
+  });
+  if (!ok) {
+    return;
+  }
+  try {
+    await api(`/workspaces/${encodeURIComponent(workspace.id)}`, {
+      method: "DELETE",
+    });
+  } catch (error) {
+    markConnectionError(error);
+    toast(`删除工作区失败：${error.message}`, "error");
+    return;
+  }
+  if (state.workspaceId === workspace.id) {
+    state.workspaceId = null;
+    removeStorage(STORAGE_KEYS.workspace);
+  }
+  await loadWorkspaces();
+  const remaining = await refreshSessionList();
+  const ids = new Set(
+    (Array.isArray(remaining) ? remaining : []).map((item) => item.session_id),
+  );
+  // 当前会话若随工作区一起被删，则新建一个，避免界面停在已不存在的会话上。
+  if (state.sessionId && !ids.has(state.sessionId) && !isStreaming(state.sessionId)) {
+    const gone = state.sessionId;
+    state.sessionId = null;
+    removeStorage(STORAGE_KEYS.session);
+    removeView(gone);
+    try {
+      await createNewSession({ greeting: false });
+    } catch (error) {
+      markConnectionError(error);
+    }
+  }
+  toast("已删除工作区");
 }
 
 /* 单个会话行：标题按钮 + 「更多」操作菜单（重命名 / 重新生成 / 删除）。 */

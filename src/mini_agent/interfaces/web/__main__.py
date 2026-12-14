@@ -56,6 +56,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="信任当前目录，允许把其 AGENTS.md 作为项目指令加载",
     )
+    parser.add_argument(
+        "--trust-workspace",
+        action="append",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="信任指定工作区目录（可重复），允许加载其 AGENTS.md；"
+        "用于按工作区分别加载项目指令",
+    )
     args = parser.parse_args(argv)
 
     load_dotenv()
@@ -73,6 +82,12 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+    # 逐个信任工作区目录：这些目录里的 AGENTS.md 会被对应工作区的会话加载。
+    for workspace_dir in args.trust_workspace or []:
+        target = workspace_dir.expanduser().resolve()
+        set_trust(target, True)
+        print(f"已信任工作区目录：{target}")
+
     # 会话库默认放在用户私有目录（~/.mini-agent），并收紧权限：
     # 目录 0700、文件 0600，避免同机其他用户读到明文会话历史（可能含密钥）。
     db_path = args.db
@@ -85,9 +100,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         store = SqliteHistoryStore(db_path)
         _chmod(db_path, 0o600)
+        settings = load_settings(args.config, agents_trust=agents_trust)
         manager = SessionManager(
             store=store,
-            settings=load_settings(args.config, agents_trust=agents_trust),
+            settings=settings,
+            default_workspace_root=Path.cwd(),
+            allowed_workspace_roots=settings.workspace_allowed_roots,
         )
     except MiniAgentError as exc:
         print(f"error: {exc}", file=sys.stderr)

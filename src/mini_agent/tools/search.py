@@ -265,6 +265,6 @@ def _read_text(path: Path, max_bytes: int | None = None) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def register_search(registry: ToolRegistry) -> None:
-    registry.register(GlobTool())
-    registry.register(GrepTool())
+def register_search(registry: ToolRegistry, root: Path | None = None) -> None:
+    registry.register(GlobTool(root=root) if root else GlobTool())
+    registry.register(GrepTool(root=root) if root else GrepTool())

@@ -16,6 +16,9 @@
   思考过程与工具调用时间线，可随时停止生成。
 - 支持**跨会话并行生成**：多个会话可同时各自生成、互不阻塞；切换会话不会中断
   后台生成，切回即可看到最新内容，且可在任一非生成中的会话里直接开启新的并行生成。
+- 支持按**工作区**管理会话：每个工作区对应一个项目目录，其下的会话共享该目录作为
+  文件/Shell 工具的根目录；侧栏按工作区分组展示，新建对话落在当前工作区。工作区可用
+  `[workspace] allowed_roots` 限定可选范围（默认任意已存在目录）。
 - 支持在输入框**粘贴图片**随消息发送（多模态）：发送前本地压缩并显示缩略图预览，
   图片随消息写入历史并在气泡中展示；需模型支持图片输入（OpenAI vision 兼容格式）。
 - 思考强度可切换（默认 / 关闭 / 低 / 中 / 高 / 最高），并按 provider 映射参数。
@@ -86,6 +89,10 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
 会询问是否信任（记入 `~/.mini-agent/trust.json`）；也可用 `--trust-here` 显式信任。
 非交互入口（如 `mini-agent-web`）对未信任目录默认**不加载**，避免被仓库内容注入。
 
+启用工作区后，**每个工作区按其自身根目录分别加载 `AGENTS.md`**（同样仅限受信任目录）：
+CLI 用 `--trust-here` 信任当前目录；`mini-agent-web` 可用 `--trust-workspace <DIR>`
+（可重复）信任额外的工作区目录。自动创建的默认工作区以启动目录的名字命名。
+
 - `[providers.*]`：`base_url`、`api_key_env`、`timeout`、`max_retries`。
 - `[agent]`：`provider`、`model`、`system_prompt`（基础提示词；受信任目录的
   `AGENTS.md` 会追加在其后）。
@@ -102,6 +109,8 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
   `*KEY*`/`*SECRET*`/`*TOKEN*`）、`exclude`、`include_only`、`set`。默认不脱敏。
 - `[hooks]`：**仅从用户级 `~/.mini-agent/config.toml` 读取**（绝不来自仓库）的生命
   周期钩子。支持 `pre_bash`（非零退出即拦截命令）与 `post_bash`（审计/通知）。
+- `[workspace]`：`allowed_roots`（字符串数组）为允许创建为工作区的父目录白名单；留空
+  表示不限制（任意已存在目录都可作为工作区，适合本地单人使用）。
 - 主循环不设步数上限：模型不再请求工具时结束；CLI 用 `Ctrl+C`、Web 用停止按钮
   可随时中断，中断后的历史仍可继续使用。
 - 环境变量覆盖：`MINI_AGENT_PROVIDER`、`MINI_AGENT_MODEL`、

@@ -7,6 +7,10 @@
 export const state = {
   /* 当前正在查看的会话。 */
   sessionId: null,
+  /* 当前选中的工作区 id（新建会话落到该工作区）。 */
+  workspaceId: null,
+  /* 已知工作区列表：{ id, name, root }。由 loadWorkspaces 拉取。 */
+  workspaces: [],
   /* 正在生成的会话：sessionId -> { abortController, startedAt }。
      同一时刻允许多个会话各自生成（跨会话并行）。 */
   streams: new Map(),

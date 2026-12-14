@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="css/welcome.css" />
     <link rel="stylesheet" href="css/composer.css" />
     <link rel="stylesheet" href="css/overlays.css" />
+    <link rel="stylesheet" href="css/modal.css" />
     <link rel="stylesheet" href="css/settings.css" />
     <link rel="stylesheet" href="css/responsive.css" />
     <script>
@@ -63,6 +64,21 @@
           <span>新对话</span>
           <kbd class="new-chat-key" id="newChatKey" aria-hidden="true"></kbd>
         </button>
+
+        <div class="workspaces-bar">
+          <span class="workspaces-label">工作区</span>
+          <button
+            id="newWorkspace"
+            class="workspace-add-btn"
+            type="button"
+            title="新建工作区"
+            aria-label="新建工作区"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        </div>
 
         <nav class="session-list" id="sessionList" aria-label="历史会话"></nav>
 

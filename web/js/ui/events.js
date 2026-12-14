@@ -6,7 +6,7 @@ import { isSubmitKey, normalizeSendMode } from "../core/sendMode.js";
 import { state, isStreaming } from "../core/state.js";
 import { readStorage } from "../core/storage.js";
 import { compactContext } from "../chat/commands.js";
-import { newChat } from "../chat/session.js";
+import { newChat, promptAndCreateWorkspace } from "../chat/session.js";
 import { sendMessage, abortStreaming } from "../chat/stream.js";
 import { addFromClipboard, getPending, initAttachments } from "./attachments.js";
 import { copyCode, copySessionId } from "./clipboard.js";
@@ -51,6 +51,9 @@ export function bindEvents() {
   });
 
   els.newChat.addEventListener("click", newChat);
+  if (els.newWorkspace) {
+    els.newWorkspace.addEventListener("click", promptAndCreateWorkspace);
+  }
   els.copySession.addEventListener("click", copySessionId);
   els.stop.addEventListener("click", abortStreaming);
   els.compactChat.addEventListener("click", compactContext);

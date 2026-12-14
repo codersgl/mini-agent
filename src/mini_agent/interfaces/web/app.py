@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, model_validator
 from ...core.cancel import Cancelled, CancelToken
 from ...core.config import load_settings, normalize_reasoning_effort
 from ...core.errors import ConfigError, MiniAgentError
+from ...core.history import Workspace
 from ...core.messages import ImageAttachment
 from ...storage import SqliteHistoryStore
 from .security import SecurityConfig, SecurityMiddleware
@@ -100,12 +101,31 @@ def _parse_attachments(images: list[ImageAttachmentRequest]) -> list[ImageAttach
 class SessionInfo(BaseModel):
     session_id: str
     title: str | None = None
+    workspace_id: str | None = None
 
 
 class SessionSummaryInfo(BaseModel):
     session_id: str
     title: str | None = None
     updated_at: str | None = None
+    workspace_id: str | None = None
+
+
+class WorkspaceInfo(BaseModel):
+    id: str
+    name: str
+    root: str
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class WorkspaceCreate(BaseModel):
+    name: str = Field(default="", max_length=120)
+    root: str = Field(min_length=1, max_length=4096)
+
+
+class WorkspaceUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class TitleInfo(BaseModel):
@@ -225,16 +245,72 @@ def _settings_info(session: Session, manager: SessionManager) -> SettingsInfo:
 
 
 @router.post("/sessions", response_model=SessionInfo, status_code=201)
-def create_session(request: Request, replaces: str | None = None) -> SessionInfo:
+def create_session(
+    request: Request,
+    replaces: str | None = None,
+    workspace_id: str | None = None,
+) -> SessionInfo:
     # 会话按需创建：首次访问（发消息、改设置或查用量）时才恢复历史并构造 Agent。
     # 但同时立刻落盘一个空会话，保证它从创建起就出现在会话列表里，切换后不会“消失”。
     manager = _manager(request)
+    if workspace_id is not None and manager.get_workspace(workspace_id) is None:
+        raise HTTPException(status_code=404, detail="工作区不存在")
     session_id = uuid.uuid4().hex
-    manager.create(session_id)
+    manager.create(session_id, workspace_id=workspace_id)
     # 可选：新建时顺手清理上一个空会话（没有非 system 消息才会被删）。
     if replaces and replaces != session_id:
         manager.discard_if_empty(replaces)
-    return SessionInfo(session_id=session_id)
+    return SessionInfo(
+        session_id=session_id,
+        workspace_id=manager.get_session_workspace(session_id),
+    )
+
+
+def _workspace_info(workspace: Workspace) -> WorkspaceInfo:
+    return WorkspaceInfo(
+        id=workspace.id,
+        name=workspace.name,
+        root=workspace.root,
+        created_at=workspace.created_at,
+        updated_at=workspace.updated_at,
+    )
+
+
+@router.get("/workspaces", response_model=list[WorkspaceInfo])
+def list_workspaces(request: Request) -> list[WorkspaceInfo]:
+    return [_workspace_info(item) for item in _manager(request).list_workspaces()]
+
+
+@router.post("/workspaces", response_model=WorkspaceInfo, status_code=201)
+def create_workspace(body: WorkspaceCreate, request: Request) -> WorkspaceInfo:
+    manager = _manager(request)
+    try:
+        workspace = manager.create_workspace(body.name, body.root)
+    except ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _workspace_info(workspace)
+
+
+@router.delete("/workspaces/{workspace_id}", status_code=204)
+def delete_workspace(workspace_id: str, request: Request) -> None:
+    if not _manager(request).delete_workspace(workspace_id):
+        raise HTTPException(status_code=404, detail="工作区不存在")
+
+
+@router.patch("/workspaces/{workspace_id}", response_model=WorkspaceInfo)
+def rename_workspace(
+    workspace_id: str, body: WorkspaceUpdate, request: Request
+) -> WorkspaceInfo:
+    manager = _manager(request)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="工作区名称不能为空")
+    if not manager.rename_workspace(workspace_id, name):
+        raise HTTPException(status_code=404, detail="工作区不存在")
+    workspace = manager.get_workspace(workspace_id)
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="工作区不存在")
+    return _workspace_info(workspace)
 
 
 @router.get("/sessions", response_model=list[SessionSummaryInfo])
@@ -244,6 +320,7 @@ def list_sessions(request: Request) -> list[SessionSummaryInfo]:
             session_id=item.session_id,
             title=item.title,
             updated_at=item.updated_at,
+            workspace_id=item.workspace_id,
         )
         for item in _manager(request).list_sessions()
     ]
@@ -252,7 +329,11 @@ def list_sessions(request: Request) -> list[SessionSummaryInfo]:
 @router.get("/sessions/{session_id}", response_model=SessionInfo)
 def get_session(session_id: str, request: Request) -> SessionInfo:
     manager = _manager(request)
-    return SessionInfo(session_id=session_id, title=manager.get_title(session_id))
+    return SessionInfo(
+        session_id=session_id,
+        title=manager.get_title(session_id),
+        workspace_id=manager.get_session_workspace(session_id),
+    )
 
 
 @router.put("/sessions/{session_id}/title", response_model=TitleInfo)
@@ -555,10 +636,15 @@ def create_app(
     """
     app = FastAPI(title="mini-agent", version=_APP_VERSION)
     if manager is None:
+        settings = load_settings()
         manager = SessionManager(
             store=SqliteHistoryStore(db_path),
-            settings=load_settings(),
+            settings=settings,
+            default_workspace_root=Path.cwd(),
+            allowed_workspace_roots=settings.workspace_allowed_roots,
         )
+    # 确保至少有一个工作区并把历史遗留会话迁入默认工作区。
+    manager.bootstrap_workspaces()
     app.state.sessions = manager
     app.state.security = security if security is not None else SecurityConfig()
 
