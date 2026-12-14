@@ -326,6 +326,34 @@ def test_shell_environment_policy_is_parsed(tmp_path: Path) -> None:
     assert policy["set"] == {"EXTRA": "1"}
 
 
+def test_web_search_defaults() -> None:
+    from mini_agent.core.config import WebSearchConfig
+
+    config = WebSearchConfig()
+    assert config.provider == "deepseek"
+    assert config.default_count == 5
+    assert config.base_url is None
+
+
+def test_web_search_is_parsed(tmp_path: Path) -> None:
+    config = CONFIG + textwrap.dedent(
+        """
+        [web_search]
+        provider = "deepseek"
+        timeout = 12
+        default_count = 8
+        max_content_chars = 5000
+        max_fetch_chars = 8000
+        """
+    )
+    web = load_settings(_write_config(tmp_path, config)).web
+    assert web.provider == "deepseek"
+    assert web.timeout == 12
+    assert web.default_count == 8
+    assert web.max_content_chars == 5000
+    assert web.max_fetch_chars == 8000
+
+
 def test_home_dir_respects_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from mini_agent.core.config import home_dir
 

@@ -7,6 +7,7 @@ from mini_agent import (
     Agent,
     AgentConfig,
     AssistantMessage,
+    InMemoryHistoryStore,
     MessageDone,
     MiniAgentError,
     ModelConfig,
@@ -900,3 +901,91 @@ def test_too_many_images_rejected(make_client) -> None:
     )
 
     assert response.status_code == 400
+
+
+def test_stream_disconnect_closes_sync_generator(monkeypatch) -> None:
+    """客户端断开（停止按钮）时必须关闭底层同步生成器，否则会话锁会泄漏。
+
+    Starlette 的 ``iterate_in_threadpool`` 不会关闭被包裹的同步迭代器；本用例
+    验证 ``_stream_sse`` 在消费端被取消时会置位停止标志并让后台生成器收尾。
+    """
+    import asyncio
+
+    from mini_agent.interfaces.web import app as app_module
+
+    closed = {"value": False}
+
+    def fake_sse(session_id, session, manager, message, attachments=None, cancel=None):
+        try:
+            yield 'data: {"type": "text", "text": "a"}\n\n'
+            # 模拟一个耗时步骤：持续轮询取消令牌，直到消费端断开。
+            for _ in range(500):
+                if cancel is not None and cancel.is_cancelled():
+                    return
+                import time as _time
+
+                _time.sleep(0.002)
+            yield 'data: {"type": "text", "text": "b"}\n\n'
+        finally:
+            closed["value"] = True
+
+    monkeypatch.setattr(app_module, "_sse_events", fake_sse)
+
+    async def run() -> None:
+        gen = app_module._stream_sse("sid", None, None, "hi")
+        first = await gen.__anext__()
+        assert '"a"' in first
+        await gen.aclose()  # 模拟浏览器断开 / 点停止
+        for _ in range(500):
+            if closed["value"]:
+                break
+            await asyncio.sleep(0.002)
+
+    asyncio.run(run())
+    assert closed["value"] is True
+
+
+def test_stream_disconnect_releases_session_lock(tmp_path: Path) -> None:
+    """断开后必须释放该会话的锁：用可被 abort() 解除阻塞的模型验证真机路径。"""
+    import asyncio
+    import threading
+    import time
+
+    from mini_agent.interfaces.web import app as app_module
+
+    release = threading.Event()
+
+    class _BlockingAbortModel:
+        def abort(self) -> None:
+            release.set()
+
+        def stream(self, messages):
+            yield TextChunk(text="a")
+            release.wait(timeout=10)
+            yield TextChunk(text="b")
+            yield MessageDone(message=AssistantMessage(content="ab"))
+
+    def factory(**kwargs):
+        return Agent(
+            model=_BlockingAbortModel(),
+            tools=ToolRegistry(),
+            config=AgentConfig(system_prompt="t", context_window=1000),
+            history=kwargs.get("history"),
+        )
+
+    manager = SessionManager(store=InMemoryHistoryStore(), factory=factory)
+    session = manager.get("sid")
+
+    async def run() -> None:
+        gen = app_module._stream_sse("sid", session, manager, "hi")
+        first = await gen.__anext__()
+        assert '"a"' in first
+        await gen.aclose()  # 模拟浏览器断开 / 点停止
+
+    asyncio.run(run())
+
+    for _ in range(500):
+        if not session.lock.locked():
+            break
+        time.sleep(0.01)
+    assert session.lock.locked() is False

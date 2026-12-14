@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass, replace
 
 from ..tools import ToolRegistry
+from .cancel import Cancelled, CancelToken
 from .config import AgentConfig, normalize_reasoning_effort
 from .errors import MiniAgentError
 from .events import (
@@ -271,14 +272,17 @@ class Agent:
         self,
         message: str,
         attachments: Sequence[ImageAttachment] | None = None,
+        cancel: CancelToken | None = None,
     ) -> AssistantMessage:
         """执行一轮对话，返回最终的 assistant 消息。
 
         循环到模型不再请求工具为止，不设步数上限；调用方通过中断
         （CLI 的 Ctrl+C、Web 的断开连接）随时终止。``attachments`` 为随该条
-        用户消息一起发送的图片（多模态输入）。
+        用户消息一起发送的图片（多模态输入）；``cancel`` 用于即时中断。
         """
-        for event in self._events(message, streaming=False, attachments=attachments):
+        for event in self._events(
+            message, streaming=False, attachments=attachments, cancel=cancel
+        ):
             if isinstance(event, RunFinished):
                 return event.message
         raise RuntimeError("运行结束时没有产出 RunFinished")
@@ -287,13 +291,17 @@ class Agent:
         self,
         message: str,
         attachments: Sequence[ImageAttachment] | None = None,
+        cancel: CancelToken | None = None,
     ) -> Iterator[RunEvent]:
         """流式执行一轮对话，产出文本增量与工具调用事件。
 
         ``RunFinished`` 是最后一个事件，其 ``message`` 与 :meth:`run` 的返回值
         一致。模型未实现 ``stream`` 时退化为一次性调用，事件序列保持不变。
+        传入 ``cancel`` 后，主循环会在事件边界检查并在取消时抛 :class:`Cancelled`。
         """
-        return self._events(message, streaming=True, attachments=attachments)
+        return self._events(
+            message, streaming=True, attachments=attachments, cancel=cancel
+        )
 
     def _events(
         self,
@@ -301,6 +309,7 @@ class Agent:
         *,
         streaming: bool,
         attachments: Sequence[ImageAttachment] | None = None,
+        cancel: CancelToken | None = None,
     ) -> Iterator[RunEvent]:
         """主循环本体；``run`` 与 ``run_stream`` 共享同一套语义。"""
         self._history.append(
@@ -308,7 +317,11 @@ class Agent:
         )
 
         while True:
-            response, usage = yield from self._call_model(streaming=streaming)
+            if cancel is not None:
+                cancel.raise_if_cancelled()
+            response, usage = yield from self._call_model(
+                streaming=streaming, cancel=cancel
+            )
             self._history.append(response)
             if usage is not None:
                 # prompt + completion 约等于下一步请求要发送的完整上下文规模。
@@ -322,12 +335,14 @@ class Agent:
             answered = 0
             try:
                 for index, request in enumerate(requests):
+                    if cancel is not None:
+                        cancel.raise_if_cancelled()
                     yield ToolCallStarted(
                         id=request.id,
                         tool_name=request.tool_name,
                         params=request.params,
                     )
-                    result = self._execute(request)
+                    result = self._execute(request, cancel=cancel)
                     self._history.append(result)
                     answered = index + 1
                     yield ToolCallFinished(id=request.id, content=result.content)
@@ -343,7 +358,7 @@ class Agent:
                     )
 
     def _call_model(
-        self, *, streaming: bool
+        self, *, streaming: bool, cancel: CancelToken | None = None
     ) -> Generator[RunEvent, None, tuple[AssistantMessage, TokenUsage | None]]:
         """调用模型；流式实现同时产出增量事件。
 
@@ -351,19 +366,7 @@ class Agent:
         用量缺失时为 None，由 :meth:`context_usage` 退回启发式估算。
         """
         if streaming and isinstance(self.model, StreamingChatModel):
-            response: AssistantMessage | None = None
-            for chunk in self.model.stream(self._history):
-                if isinstance(chunk, TextChunk):
-                    if chunk.text:
-                        yield TextDelta(text=chunk.text)
-                elif isinstance(chunk, ReasoningChunk):
-                    if chunk.text:
-                        yield ReasoningDelta(text=chunk.text)
-                elif isinstance(chunk, MessageDone):
-                    response = chunk.message
-            if response is None:
-                raise RuntimeError("模型流在结束时没有给出完整消息")
-            return response, getattr(self.model, "last_usage", None)
+            return (yield from self._stream_model(cancel))
 
         message = self.model(self._history)
         if message.content:
@@ -371,13 +374,54 @@ class Agent:
             yield TextDelta(text=message.content)
         return message, getattr(self.model, "last_usage", None)
 
-    def _execute(self, request: ToolRequest) -> ToolResponse:
+    def _stream_model(
+        self, cancel: CancelToken | None
+    ) -> Generator[RunEvent, None, tuple[AssistantMessage, TokenUsage | None]]:
+        """把流式模型的增量转成运行时事件；支持经 ``cancel`` 即时中断。"""
+        response: AssistantMessage | None = None
+        # 中断时关闭底层 HTTP 流，让阻塞在读取上的迭代尽快抛错退出。
+        unregister: Callable[[], None] = _noop
+        abort = getattr(self.model, "abort", None)
+        if cancel is not None and callable(abort):
+            unregister = cancel.register(abort)
+        try:
+            for chunk in self.model.stream(self._history):
+                if cancel is not None:
+                    cancel.raise_if_cancelled()
+                event = _chunk_to_event(chunk)
+                if event is not None:
+                    yield event
+                if isinstance(chunk, MessageDone):
+                    response = chunk.message
+        except BaseException:
+            # 因中断而关闭流导致的读取异常，统一转成 Cancelled。
+            if cancel is not None and cancel.is_cancelled():
+                raise Cancelled() from None
+            raise
+        finally:
+            unregister()
+        if cancel is not None:
+            cancel.raise_if_cancelled()
+        if response is None:
+            raise RuntimeError("模型流在结束时没有给出完整消息")
+        return response, getattr(self.model, "last_usage", None)
+
+    def _execute(
+        self, request: ToolRequest, *, cancel: CancelToken | None = None
+    ) -> ToolResponse:
+        if cancel is not None:
+            cancel.raise_if_cancelled()
         tool = self.tools.get(request.tool_name)
         if tool is None:
             content = f"Unknown tool: {request.tool_name}"
         else:
             try:
-                content = tool(request.params)
+                if cancel is not None and getattr(tool, "cancellable", False):
+                    content = tool(request.params, cancel=cancel)
+                else:
+                    content = tool(request.params)
+            except Cancelled:
+                raise
             except Exception as exc:  # noqa: BLE001 - 工具错误需要回传给模型
                 content = f"Tool '{request.tool_name}' failed: {exc}"
 
@@ -414,6 +458,19 @@ class Agent:
         finally:
             if tool_control is not None:
                 tool_control.set_tools_enabled(True)
+
+
+def _noop() -> None:
+    """空操作，用于把「未登记的中断回调」也当作可调用对象，省去判空分支。"""
+
+
+def _chunk_to_event(chunk: object) -> RunEvent | None:
+    """把模型流分片转成对应的运行时事件；空分片返回 None。"""
+    if isinstance(chunk, TextChunk):
+        return TextDelta(text=chunk.text) if chunk.text else None
+    if isinstance(chunk, ReasoningChunk):
+        return ReasoningDelta(text=chunk.text) if chunk.text else None
+    return None
 
 
 def _split_turns(messages: Sequence[Context]) -> list[list[Context]]:

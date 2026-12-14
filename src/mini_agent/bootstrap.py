@@ -17,6 +17,7 @@ from .core.errors import ConfigError
 from .core.messages import Context
 from .providers import OpenAICompatibleModel
 from .tools import ToolRegistry, default_registry
+from .tools.websearch import register_web
 
 # 同一 provider base_url + 模型名的窗口探测结果缓存，避免每个会话都请求一次。
 # 组合根允许持有进程级状态，核心层不涉及网络。
@@ -90,6 +91,30 @@ def build_model(
     return model, window
 
 
+def _register_web_tools(tools: ToolRegistry, settings: Settings) -> None:
+    """按 ``[web_search]`` 配置注册网页搜索/抓取工具。
+
+    复用 ``web.provider`` 所指 provider 的 api_key / base_url（默认 deepseek）；
+    该 provider 没有 key 时 ``register_web`` 会静默跳过，不注册任何工具。
+    """
+    web = settings.web
+    provider = settings.available_providers.get(web.provider)
+    base_url = (
+        web.base_url
+        or (provider.base_url if provider is not None else None)
+        or "https://api.deepseek.com"
+    )
+    register_web(
+        tools,
+        api_key=provider.api_key if provider is not None else "",
+        base_url=base_url,
+        timeout=web.timeout,
+        default_count=web.default_count,
+        max_content_chars=web.max_content_chars,
+        max_fetch_chars=web.max_fetch_chars,
+    )
+
+
 def build_agent(
     settings: Settings | None = None,
     *,
@@ -97,6 +122,7 @@ def build_agent(
 ) -> Agent:
     settings = settings or load_settings()
     tools = default_registry(env_policy=settings.shell_env_policy)
+    _register_web_tools(tools, settings)
     model = OpenAICompatibleModel(config=settings.model, tools=tools)
 
     agent_config = settings.agent

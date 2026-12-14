@@ -6,6 +6,7 @@
 
 from .bootstrap import build_agent
 from .core.agent import Agent, CompactResult
+from .core.cancel import Cancelled, CancelToken
 from .core.config import (
     AgentConfig,
     ModelConfig,
@@ -46,12 +47,15 @@ from .core.model import (
 from .core.tokens import ContextUsage, TokenUsage
 from .providers import OpenAICompatibleModel
 from .storage import SqliteHistoryStore
-from .tools import EchoTool, Tool, ToolRegistry, default_registry
+from .tools import CancellableTool, EchoTool, Tool, ToolRegistry, default_registry
 
 __all__ = [
     "Agent",
     "AgentConfig",
     "AssistantMessage",
+    "CancelToken",
+    "CancellableTool",
+    "Cancelled",
     "ChatModel",
     "CompactResult",
     "ConfigError",

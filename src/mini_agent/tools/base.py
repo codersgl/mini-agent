@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
+
+if TYPE_CHECKING:
+    from ..core.cancel import CancelToken
 
 
 @dataclass(kw_only=True)
 class Tool:
+    # 是否配合 ``CancelToken`` 做即时中断（见 :class:`CancellableTool`）。
+    # 用显式标记而非 isinstance 协议判定：Tool 都带 ``__call__``，结构化协议会误判。
+    cancellable: ClassVar[bool] = False
+
     name: str
     description: str
     parameters: dict[str, Any] = field(
@@ -27,6 +34,19 @@ class Tool:
                 "parameters": self.parameters,
             },
         }
+
+
+class CancellableTool(Protocol):
+    """可选协议：工具愿意配合 ``CancelToken`` 做即时中断时实现它。
+
+    实现类需把类属性 ``cancellable`` 置为 ``True`` 并使用带 ``cancel`` 的
+    ``__call__`` 签名；``Agent`` 会据此优先以关键字参数 ``cancel`` 调用它，工具
+    可把阻塞中的 I/O（子进程、网络请求等）登记到令牌上，在用户中断时立即解除阻塞。
+    """
+
+    def __call__(
+        self, params: dict[str, Any], *, cancel: CancelToken | None = None
+    ) -> str: ...
 
 
 class ToolRegistry:

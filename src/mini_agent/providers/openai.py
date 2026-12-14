@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Iterator, Sequence
 from typing import Any, cast
@@ -112,6 +113,8 @@ class OpenAICompatibleModel:
         self._tools_enabled = True
         # 最近一次调用的真实 token 用量；provider 未返回时为 None。
         self.last_usage: TokenUsage | None = None
+        # 正在迭代的底层流对象，供 :meth:`abort` 从其它线程关闭以解除阻塞。
+        self._active_stream: Any = None
         self.client = OpenAI(
             base_url=config.provider.base_url,
             api_key=config.provider.api_key,
@@ -126,6 +129,18 @@ class OpenAICompatibleModel:
     def set_tools_enabled(self, enabled: bool) -> None:
         """临时关闭/恢复工具；上下文压缩时只需要纯文本摘要。"""
         self._tools_enabled = enabled
+
+    def abort(self) -> None:
+        """从其它线程强制关闭当前正在读取的流，用于用户中断。
+
+        关闭底层 HTTP 响应会让阻塞在 ``for chunk in stream`` 上的调用尽快抛错，
+        从而让主循环得以退出，而不是干等到下一个分片。
+        """
+        stream = self._active_stream
+        if stream is not None:
+            # 关闭竞态（已关闭/已结束）可忽略。
+            with contextlib.suppress(Exception):
+                stream.close()
 
     def fetch_context_window(self) -> int | None:
         """向 provider 查询当前模型的上下文窗口（tokens）。
@@ -193,26 +208,32 @@ class OpenAICompatibleModel:
             # OpenAI / DeepSeek 兼容：附带真实 usage，用于准确统计上下文用量。
             stream_options={"include_usage": True},
         )
+        self._active_stream = stream
         parts: list[str] = []
         reasoning_parts: list[str] = []
         pending: dict[int, dict[str, str]] = {}
 
-        for chunk in stream:
-            # usage 通常出现在 choices 为空的最后一个分块上，需先于 choices 判断。
-            usage = _token_usage(getattr(chunk, "usage", None))
-            if usage is not None:
-                self.last_usage = usage
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            reasoning = _delta_reasoning(delta)
-            if reasoning:
-                reasoning_parts.append(reasoning)
-                yield ReasoningChunk(text=reasoning)
-            if delta.content:
-                parts.append(delta.content)
-                yield TextChunk(text=delta.content)
-            _accumulate_tool_calls(pending, delta.tool_calls)
+        try:
+            for chunk in stream:
+                # usage 通常出现在 choices 为空的最后一个分块上，需先于 choices 判断。
+                usage = _token_usage(getattr(chunk, "usage", None))
+                if usage is not None:
+                    self.last_usage = usage
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                reasoning = _delta_reasoning(delta)
+                if reasoning:
+                    reasoning_parts.append(reasoning)
+                    yield ReasoningChunk(text=reasoning)
+                if delta.content:
+                    parts.append(delta.content)
+                    yield TextChunk(text=delta.content)
+                _accumulate_tool_calls(pending, delta.tool_calls)
+        finally:
+            self._active_stream = None
+            with contextlib.suppress(Exception):
+                stream.close()
 
         tool_calls = [
             ToolRequest(

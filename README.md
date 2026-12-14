@@ -122,6 +122,8 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
 | `glob` | 按 glob 查找文件，支持 `**` |
 | `grep` | 按正则搜索文件内容，支持 `include` 过滤 |
 | `bash` | 执行 shell 命令，返回输出与退出码 |
+| `web_search` | 联网搜索网页（DeepSeek Search API），返回标题 / URL / 摘要，支持 `site:`、`lang:`、`after:` 等检索语法（需配置 DeepSeek key） |
+| `fetch_url` | 抓取单个网页并以 Markdown 返回正文（DeepSeek Fetch API，需配置 DeepSeek key） |
 
 文件类工具以进程当前目录为工作目录，并拒绝访问该目录之外的路径；`bash` 同样
 在该目录执行，但拥有与 Agent 进程相同的权限，请谨慎使用。

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from .base import Tool, ToolRegistry
 from .hooks import run_event
 from .shellenv import filter_env
+
+if TYPE_CHECKING:
+    from ..core.cancel import CancelToken
 
 DEFAULT_TIMEOUT = 120.0
 MAX_OUTPUT = 30_000
@@ -18,6 +23,7 @@ MAX_OUTPUT = 30_000
 
 @dataclass(kw_only=True)
 class BashTool(Tool):
+    cancellable: ClassVar[bool] = True
     name: str = "bash"
     description: str = (
         "Run a shell command and return its combined stdout/stderr with the "
@@ -46,7 +52,9 @@ class BashTool(Tool):
     # ``shell_environment_policy``（见 config）。为空表示原样继承环境变量。
     env_policy: dict[str, Any] | None = None
 
-    def __call__(self, params: dict[str, Any]) -> str:
+    def __call__(
+        self, params: dict[str, Any], *, cancel: CancelToken | None = None
+    ) -> str:
         command = params.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ValueError("缺少参数: command")
@@ -67,22 +75,44 @@ class BashTool(Tool):
 
         env = filter_env(os.environ, self.env_policy) if self.env_policy else None
 
+        # 用 Popen 而非 subprocess.run：用户中断时可从其它线程杀掉整个进程组，
+        # 立刻解除 communicate() 的阻塞，而不是干等命令跑完。
+        proc = subprocess.Popen(
+            command,
+            shell=True,
+            cwd=self.root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            start_new_session=(os.name == "posix"),
+        )
+        unregister = (
+            cancel.register(lambda: _terminate(proc)) if cancel is not None else None
+        )
         try:
-            completed = subprocess.run(
-                command,
-                shell=True,
-                check=False,
-                cwd=self.root,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                env=env,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError(f"命令超时（>{timeout:g}s）: {command}") from exc
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                _terminate(proc)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.communicate(timeout=5)
+                raise TimeoutError(f"命令超时（>{timeout:g}s）: {command}") from exc
+        finally:
+            if unregister is not None:
+                unregister()
 
+        if cancel is not None:
+            cancel.raise_if_cancelled()
+
+        completed = subprocess.CompletedProcess(
+            args=command,
+            returncode=proc.returncode,
+            stdout=stdout,
+            stderr=stderr,
+        )
         # post_bash 钩子：观察性质（审计/通知），不影响结果。
         run_event(
             "post_bash",
@@ -108,6 +138,20 @@ class BashTool(Tool):
         if len(body) > self.max_output:
             body = body[: self.max_output] + "\n...（输出已截断）"
         return f"{body}\n\n[exit code: {completed.returncode}]"
+
+
+def _terminate(proc: subprocess.Popen[str]) -> None:
+    """尽力杀掉子进程及其整个进程组（用于超时或用户中断）。"""
+    if proc.poll() is not None:
+        return
+    if os.name == "posix":
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError):
+            pass
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        proc.kill()
 
 
 def register_shell(

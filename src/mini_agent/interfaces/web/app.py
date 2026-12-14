@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
+import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
@@ -20,6 +22,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
+from ...core.cancel import Cancelled, CancelToken
 from ...core.config import load_settings, normalize_reasoning_effort
 from ...core.errors import ConfigError, MiniAgentError
 from ...core.messages import ImageAttachment
@@ -404,18 +407,27 @@ def compact_session(session_id: str, request: Request) -> CompactResponse:
     )
 
 
+_SSE_DONE = object()
+
+
 def _sse_events(
     session_id: str,
     session: Session,
     manager: SessionManager,
     message: str,
     attachments: list[ImageAttachment] | None = None,
+    cancel: CancelToken | None = None,
 ) -> Iterator[str]:
     with session.lock:
-        stream = session.agent.run_stream(message, attachments=attachments)
+        stream = session.agent.run_stream(
+            message, attachments=attachments, cancel=cancel
+        )
         try:
             for event in stream:
                 yield _sse(event.to_dict())
+                # 客户端已断开时尽快收尾，释放会话锁并落盘已产生的部分。
+                if cancel is not None and cancel.is_cancelled():
+                    return
             # 回合正常结束后再生成标题，用独立事件下发，避免标题生成的耗时拖慢 done。
             title = manager.ensure_title(session_id, session.agent)
             if title:
@@ -429,6 +441,66 @@ def _sse_events(
             manager.save(session_id, session.agent)
 
 
+async def _stream_sse(
+    session_id: str,
+    session: Session,
+    manager: SessionManager,
+    message: str,
+    attachments: list[ImageAttachment] | None = None,
+) -> AsyncIterator[str]:
+    """把同步的 SSE 生成器桥接成异步生成器，并保证客户端断开时被正确关闭。
+
+    Starlette 会把同步生成器交给 ``iterate_in_threadpool``，但它在客户端断开时
+    **不会关闭**被包裹的同步迭代器：于是一个阻塞在工具/模型调用里的任务会一直
+    跑下去，而它持有的 ``session.lock`` 直到垃圾回收才释放（可能永不发生），导致
+    该会话后续任何请求（重进会话、再发消息）都永久卡在“思考中”。
+
+    这里改为：在后台线程里驱动 ``_sse_events``（该线程独占生成器、锁与落盘），
+    通过 ``asyncio.Queue`` 把事件交给异步端。异步端被取消（断开）时在 ``finally``
+    里置位 ``stop``，后台线程在下一个事件边界退出并执行 ``_sse_events`` 的
+    ``finally``（关闭流 + 落盘 + 释放锁），从而不会泄漏会话锁。
+    """
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[object] = asyncio.Queue()
+    cancel = CancelToken()
+
+    def push(item: object) -> None:
+        # 事件循环已关闭（进程退出）时忽略无法投递的事件。
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+
+    def worker() -> None:
+        try:
+            for chunk in _sse_events(
+                session_id, session, manager, message, attachments, cancel=cancel
+            ):
+                if cancel.is_cancelled():
+                    break
+                push(chunk)
+        except Cancelled:
+            pass
+        except BaseException as exc:  # noqa: BLE001 - 透传给消费端再抛出
+            push(exc)
+        finally:
+            push(_SSE_DONE)
+
+    threading.Thread(
+        target=worker, name=f"mini-agent-sse-{session_id[:8]}", daemon=True
+    ).start()
+    try:
+        while True:
+            item = await queue.get()
+            if item is _SSE_DONE:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item  # type: ignore[misc]
+    finally:
+        # 断开（停止按钮）时：置位取消令牌，触发模型流关闭 / 子进程终止，
+        # 让后台线程立刻退出并执行 _sse_events 的 finally（落盘 + 释放会话锁）。
+        cancel.cancel()
+
+
 @router.post("/sessions/{session_id}/messages/stream")
 def stream_message(
     session_id: str, body: ChatRequest, request: Request
@@ -439,7 +511,7 @@ def stream_message(
     session = manager.get(session_id)
     attachments = _parse_attachments(body.images)
     return StreamingResponse(
-        _sse_events(session_id, session, manager, body.message, attachments),
+        _stream_sse(session_id, session, manager, body.message, attachments),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

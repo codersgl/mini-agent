@@ -26,3 +26,14 @@ system_prompt = "You are a helpful assistant."
 compact_keep_recent = 4
 # 会话自动命名标题的最大字符数
 # title_max_chars = 20
+
+# 网页搜索与抓取（DeepSeek Search / Fetch 原始 JSON 接口）。
+# 复用 [providers.deepseek] 的 api_key 与 base_url；该 provider 配了 key 才会注册
+# web_search / fetch_url 两个工具。按「每 1000 次成功请求 5 元」计费，count 不影响价格。
+# [web_search]
+# provider = "deepseek"        # 复用哪个 provider 的 key / base_url
+# # base_url = "https://api.deepseek.com"   # 一般留空，随 provider
+# timeout = 20
+# default_count = 5            # web_search 默认返回条数（1-50）
+# max_content_chars = 20000    # 单条结果正文截断上限
+# max_fetch_chars = 50000      # 单页 fetch 正文截断上限

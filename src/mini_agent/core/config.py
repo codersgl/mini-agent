@@ -17,6 +17,10 @@ DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 DEFAULT_CONTEXT_WINDOW = 131_072
 DEFAULT_COMPACT_KEEP_RECENT = 4
 DEFAULT_TITLE_MAX_CHARS = 20
+DEFAULT_WEB_TIMEOUT = 20.0
+DEFAULT_WEB_COUNT = 5
+DEFAULT_WEB_MAX_CONTENT_CHARS = 20_000
+DEFAULT_WEB_MAX_FETCH_CHARS = 50_000
 
 
 def home_dir() -> Path:
@@ -115,6 +119,27 @@ class AgentConfig:
 
 
 @dataclass
+class WebSearchConfig:
+    """网页搜索/抓取（``[web_search]``）的配置。
+
+    DeepSeek 的 Search/Fetch 接口与模型使用同一套 Bearer 鉴权，因此默认复用
+    ``provider`` 所指的 ``[providers.*]`` 的 ``api_key`` 与 ``base_url``；只有在该
+    provider 配了 key 时才会注册网页工具。
+    """
+
+    # 复用哪个 provider 的 api_key / base_url（默认 deepseek）。
+    provider: str = "deepseek"
+    # 覆盖 provider 的 base_url（一般留空；如网关地址不同再填）。
+    base_url: str | None = None
+    timeout: float = DEFAULT_WEB_TIMEOUT
+    # web_search 默认返回条数（1-50，count 不影响计费）。
+    default_count: int = DEFAULT_WEB_COUNT
+    # 单条结果正文 / 单页 fetch 正文的截断上限，避免撑爆上下文。
+    max_content_chars: int = DEFAULT_WEB_MAX_CONTENT_CHARS
+    max_fetch_chars: int = DEFAULT_WEB_MAX_FETCH_CHARS
+
+
+@dataclass
 class Settings:
     model: ModelConfig = field(default_factory=ModelConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
@@ -126,6 +151,8 @@ class Settings:
     context_window_explicit: bool = False
     # bash 子进程环境策略（``[shell_environment_policy]``）。空 dict 表示不脱敏。
     shell_env_policy: dict[str, Any] = field(default_factory=dict)
+    # 网页搜索/抓取的配置（``[web_search]``）。
+    web: WebSearchConfig = field(default_factory=WebSearchConfig)
 
 
 def _parse_shell_env_policy(raw: Any) -> dict[str, Any]:
@@ -153,6 +180,58 @@ def _parse_shell_env_policy(raw: Any) -> dict[str, Any]:
             str(key): str(value) for key, value in extra.items() if value is not None
         }
     return policy
+
+
+def _parse_web_search(raw: Any) -> WebSearchConfig:
+    """把 ``[web_search]`` 解析成 :class:`WebSearchConfig`。
+
+    容忍缺省；对非法数值抛 :class:`ConfigError`，便于启动期尽早暴露配置错误。
+    """
+    config = WebSearchConfig()
+    if not isinstance(raw, dict):
+        return config
+    _apply_web_strings(config, raw)
+    _apply_web_numbers(config, raw)
+    return config
+
+
+def _apply_web_strings(config: WebSearchConfig, raw: dict[str, Any]) -> None:
+    provider = raw.get("provider")
+    if isinstance(provider, str) and provider.strip():
+        config.provider = provider.strip()
+    base_url = raw.get("base_url")
+    if isinstance(base_url, str) and base_url.strip():
+        config.base_url = base_url.strip()
+
+
+def _apply_web_numbers(config: WebSearchConfig, raw: dict[str, Any]) -> None:
+    if (timeout := raw.get("timeout")) is not None:
+        config.timeout = _web_timeout(timeout)
+    if (count := raw.get("default_count")) is not None:
+        config.default_count = _web_count(count)
+    if (chars := raw.get("max_content_chars")) is not None:
+        config.max_content_chars = _positive_int(chars, "web_search.max_content_chars")
+    if (chars := raw.get("max_fetch_chars")) is not None:
+        config.max_fetch_chars = _positive_int(chars, "web_search.max_fetch_chars")
+
+
+def _web_timeout(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(
+            f"web_search.timeout 必须是数字，收到 {value!r}"
+        ) from exc
+    if number <= 0:
+        raise ConfigError("web_search.timeout 必须大于 0")
+    return number
+
+
+def _web_count(value: Any) -> int:
+    number = _positive_int(value, "web_search.default_count")
+    if number > 50:
+        raise ConfigError("web_search.default_count 不能超过 50")
+    return number
 
 
 def _bundled_default_config() -> Path | None:
@@ -343,4 +422,5 @@ def load_settings(
         available_providers=available_providers,
         context_window_explicit=context_window_explicit,
         shell_env_policy=_parse_shell_env_policy(raw.get("shell_environment_policy")),
+        web=_parse_web_search(raw.get("web_search")),
     )

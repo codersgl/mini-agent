@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .base import Tool, ToolRegistry
+from .base import CancellableTool, Tool, ToolRegistry
 from .builtin import EchoTool
 from .files import (
     EditFileTool,
@@ -13,19 +13,30 @@ from .files import (
 )
 from .search import GlobTool, GrepTool, register_search
 from .shell import BashTool, register_shell
+from .websearch import (
+    DeepSeekWebClient,
+    FetchUrlTool,
+    WebSearchTool,
+    register_web,
+)
 
 __all__ = [
     "BashTool",
+    "CancellableTool",
+    "DeepSeekWebClient",
     "EchoTool",
     "EditFileTool",
+    "FetchUrlTool",
     "GlobTool",
     "GrepTool",
     "ListDirTool",
     "ReadFileTool",
     "Tool",
     "ToolRegistry",
+    "WebSearchTool",
     "WriteFileTool",
     "default_registry",
+    "register_web",
 ]
 
 
