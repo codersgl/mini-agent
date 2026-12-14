@@ -50,6 +50,7 @@ class FakeClient:
 
 # ---------------------------------------------------------------- 参数校验
 
+
 def test_search_requires_query() -> None:
     with pytest.raises(ValueError):
         WebSearchTool(client=FakeClient())({})
@@ -88,6 +89,7 @@ def test_fetch_without_client_raises() -> None:
 
 
 # ---------------------------------------------------------------- 行为
+
 
 def test_search_passes_payload_and_formats_results() -> None:
     client = FakeClient(
@@ -130,9 +132,7 @@ def test_search_empty_returns_message() -> None:
 
 def test_search_need_content_truncates_body() -> None:
     client = FakeClient(
-        search_result={
-            "results": [{"title": "t", "url": "u", "content": "x" * 100}]
-        }
+        search_result={"results": [{"title": "t", "url": "u", "content": "x" * 100}]}
     )
     result = WebSearchTool(client=client, max_content_chars=10)(
         {"query": "q", "need_content": True}
@@ -171,6 +171,7 @@ def test_fetch_truncates_content() -> None:
 
 # ---------------------------------------------------------------- 注册逻辑
 
+
 def test_register_web_skips_without_key() -> None:
     registry = ToolRegistry()
     register_web(registry, api_key="")
@@ -193,6 +194,7 @@ def test_register_web_with_injected_client() -> None:
 
 
 # ---------------------------------------------------------------- 真实客户端
+
 
 def test_api_base_strips_trailing_v1() -> None:
     assert _api_base("https://api.deepseek.com") == "https://api.deepseek.com"

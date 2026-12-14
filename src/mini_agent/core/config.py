@@ -219,9 +219,7 @@ def _web_timeout(value: Any) -> float:
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
-        raise ConfigError(
-            f"web_search.timeout 必须是数字，收到 {value!r}"
-        ) from exc
+        raise ConfigError(f"web_search.timeout 必须是数字，收到 {value!r}") from exc
     if number <= 0:
         raise ConfigError("web_search.timeout 必须大于 0")
     return number
