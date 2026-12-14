@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -17,40 +18,28 @@ from .messages import AssistantMessage, Context, SummaryMessage, ToolResponse
 # 每条消息除内容外的角色/分隔符开销。
 _MESSAGE_OVERHEAD = 4
 
-
-def _char_cost(character: str) -> float:
-    """单字符的 token 估算成本。
-
-    - CJK / 全角字符大致 1 token/字；
-    - ASCII 字母、数字与空格约 1 token/4 字符；
-    - ASCII 标点与符号（代码、JSON 里很密集）约占 0.5 token/字，
-      更接近真实分词，避免低估代码/JSON；
-    - 换行、制表符按 0.5 计。
-    """
-    code = ord(character)
-    if (
-        0x3040 <= code <= 0x30FF  # 日文假名
-        or 0x3400 <= code <= 0x4DBF  # CJK 扩展 A
-        or 0x4E00 <= code <= 0x9FFF  # CJK 基本区
-        or 0xAC00 <= code <= 0xD7A3  # 韩文
-        or 0xF900 <= code <= 0xFAFF  # CJK 兼容
-        or 0xFF00 <= code <= 0xFFEF  # 全角符号
-    ):
-        return 1.0
-    if character in "\n\r\t":
-        return 0.5
-    if character.isascii() and (character.isalnum() or character == " "):
-        return 0.25
-    # ASCII 标点/符号，以及少量非 ASCII 符号（如 emoji 之外的重音字母）。
-    return 0.5
+# 按字符类别批量计价（用 C 层正则扫描，避免逐字符 Python 循环，长文本快数倍）：
+# - CJK / 假名 / 韩文 / 全角符号大致 1 token/字；
+# - 换行、制表符按 0.5 计；
+# - ASCII 字母、数字与空格约 1 token/4 字符（0.25）；
+# - 其余（ASCII 标点、符号、emoji 等）约 0.5 token/字，贴近真实分词、避免低估代码/JSON。
+_CJK_RE = re.compile(
+    "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff00-\uffef]"
+)
+_WHITESPACE_RE = re.compile(r"[\n\r\t]")
+_ASCII_WORD_RE = re.compile(r"[0-9A-Za-z ]")
 
 
 def estimate_tokens(text: str | None) -> int:
-    """估算一段文本的 token 数。"""
+    """估算一段文本的 token 数（见上方字符类别说明）。"""
     if not text:
         return 0
-    total = sum(_char_cost(character) for character in text)
-    # 换行、空白也按少量开销计入，避免超长单行被低估。
+    length = len(text)
+    cjk = len(_CJK_RE.findall(text))
+    whitespace = len(_WHITESPACE_RE.findall(text))
+    ascii_word = len(_ASCII_WORD_RE.findall(text))
+    other = length - cjk - whitespace - ascii_word
+    total = cjk * 1.0 + whitespace * 0.5 + ascii_word * 0.25 + other * 0.5
     return max(1, math.ceil(total))
 
 

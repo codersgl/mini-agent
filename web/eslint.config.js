@@ -3,6 +3,9 @@
 const browserGlobals = {
   window: "readonly",
   document: "readonly",
+  URL: "readonly",
+  URLSearchParams: "readonly",
+  history: "readonly",
   localStorage: "readonly",
   navigator: "readonly",
   performance: "readonly",

@@ -67,6 +67,9 @@ export function beginAssistant(ctx) {
   ctx.reasoningText = "";
   ctx.lastAnswerRender = 0;
   ctx.lastReasoningRender = 0;
+  // 记录已渲染过的文本：内容未变时跳过重渲染，避免重复解析。
+  ctx.renderedAnswerText = null;
+  ctx.renderedReasoningText = null;
   ctx.startedAt = performance.now();
   ctx.reasoningStartedAt = 0;
   ctx.thinkingTimer = window.setInterval(() => {
@@ -167,14 +170,21 @@ export function finalizeReasoning(ctx, { collapse = false } = {}) {
 /* 用节流合并高频 delta，避免每个增量都整段重渲染（约 12 次/秒上限）。 */
 const RENDER_INTERVAL_MS = 80;
 
+/* 文本越长，整段重渲染的单次成本越高；据此自适应拉长渲染间隔，
+ * 把长回答的总解析成本从近似 O(n²) 压到一个可接受的范围。 */
+function renderIntervalFor(length) {
+  if (length <= 4000) {
+    return RENDER_INTERVAL_MS;
+  }
+  return Math.min(400, RENDER_INTERVAL_MS + Math.floor(length / 80));
+}
+
 function scheduleAnswerRender(ctx) {
   if (ctx.renderTimer) {
     return;
   }
-  const wait = Math.max(
-    0,
-    RENDER_INTERVAL_MS - (performance.now() - ctx.lastAnswerRender),
-  );
+  const interval = renderIntervalFor(ctx.currentText.length);
+  const wait = Math.max(0, interval - (performance.now() - ctx.lastAnswerRender));
   ctx.renderTimer = window.setTimeout(() => {
     ctx.renderTimer = 0;
     ctx.lastAnswerRender = performance.now();
@@ -200,6 +210,11 @@ function renderAnswer(ctx) {
   if (!answer) {
     return;
   }
+  // 内容没变就不必重复解析整段 Markdown。
+  if (ctx.renderedAnswerText === ctx.currentText) {
+    return;
+  }
+  ctx.renderedAnswerText = ctx.currentText;
   answer.innerHTML = renderMarkdown(ctx.currentText);
 }
 
@@ -239,6 +254,10 @@ function renderReasoning(ctx) {
   if (!body) {
     return;
   }
+  if (ctx.renderedReasoningText === ctx.reasoningText) {
+    return;
+  }
+  ctx.renderedReasoningText = ctx.reasoningText;
   body.innerHTML = renderMarkdown(ctx.reasoningText);
 }
 

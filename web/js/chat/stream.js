@@ -6,6 +6,7 @@
  */
 
 import { readError } from "../core/api.js";
+import { authHeaders } from "../core/auth.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { autoResize } from "../ui/composer.js";
@@ -45,7 +46,7 @@ import { handleSlashCommand } from "./commands.js";
 import {
   applyTitle,
   createNewSession,
-  refreshSessionList,
+  scheduleRefreshSessionList,
 } from "./session.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
 import { getView } from "./views.js";
@@ -129,7 +130,7 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
 
   // 进入生成状态：记录「哪个会话在生成」，并切换输入区为停止按钮。
   beginStreaming(sessionId);
-  refreshSessionList();
+  scheduleRefreshSessionList();
 
   const ctx = {
     sessionId,
@@ -165,6 +166,7 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
         headers: {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
+          ...authHeaders(),
         },
         body: JSON.stringify({ message }),
         signal: controller.signal,
@@ -247,7 +249,7 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
     }
 
     endStreaming();
-    refreshSessionList();
+    scheduleRefreshSessionList();
 
     // 处理排队消息：只在仍在查看该会话时自动续发；否则退回该会话草稿。
     if (state.queued && state.queuedSessionId === sessionId) {
@@ -444,7 +446,7 @@ function handleEvent(event, ctx) {
         if (state.sessionId === ctx.sessionId) {
           applyTitle(event.title);
         }
-        refreshSessionList();
+        scheduleRefreshSessionList();
       }
       break;
 

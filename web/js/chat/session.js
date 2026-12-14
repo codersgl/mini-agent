@@ -245,6 +245,20 @@ export async function refreshSessionList() {
   }
 }
 
+/* 去抖版刷新：用于流式过程中高频触发的场景（done / title / finally）。
+ * 合并短时间内的多次调用，避免反复全量拉取并重建侧栏 DOM。 */
+let scheduledRefreshTimer = 0;
+
+export function scheduleRefreshSessionList(delay = 120) {
+  if (scheduledRefreshTimer) {
+    return;
+  }
+  scheduledRefreshTimer = window.setTimeout(() => {
+    scheduledRefreshTimer = 0;
+    refreshSessionList();
+  }, delay);
+}
+
 function renderSessionList(sessions) {
   const list = els.sessionList;
   if (!list) {

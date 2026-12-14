@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ConfigError
+from .trust import get_trust
 
 DEFAULT_CONFIG_FILENAME = "config.toml"
 LOCAL_CONFIG_FILENAME = "config.local.toml"
@@ -16,6 +17,20 @@ DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 DEFAULT_CONTEXT_WINDOW = 131_072
 DEFAULT_COMPACT_KEEP_RECENT = 4
 DEFAULT_TITLE_MAX_CHARS = 20
+
+# bash 子进程环境策略的缺省排除项（开启脱敏时丢弃这些变量）。
+DEFAULT_ENV_EXCLUDES = ("*KEY*", "*SECRET*", "*TOKEN*")
+
+
+def home_dir() -> Path:
+    """mini-agent 的用户级私有目录（会话库、用户级配置、钩子）。
+
+    默认 ``~/.mini-agent``；可用 ``MINI_AGENT_HOME`` 覆盖（测试与容器常用）。
+    该目录用于存放**不属于仓库**的用户数据，绝不该放进被审计的工作目录。
+    """
+    override = os.getenv("MINI_AGENT_HOME")
+    return Path(override).expanduser() if override else Path.home() / ".mini-agent"
+
 
 # 已知模型的上下文窗口（tokens），用于在未显式配置 ``context_window`` 时
 # 按模型自动推断，避免把过小的默认值当作真实窗口导致用量显示失真。
@@ -109,6 +124,35 @@ class Settings:
     # ``context_window`` 是否由用户显式指定。为 False 时允许组合根向 provider
     # 探测模型的真实窗口（见 bootstrap.build_agent）。
     context_window_explicit: bool = False
+    # bash 子进程环境策略（``[shell_environment_policy]``）。空 dict 表示不脱敏。
+    shell_env_policy: dict[str, Any] = field(default_factory=dict)
+
+
+def _parse_shell_env_policy(raw: Any) -> dict[str, Any]:
+    """把 ``[shell_environment_policy]`` 归一化成 filter_env 可消费的 dict。
+
+    容忍缺省与非法类型：缺省时不脱敏（``inherit=all`` 且保留默认排除为关）。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    policy: dict[str, Any] = {}
+    inherit = str(raw.get("inherit", "all")).strip().lower()
+    policy["inherit"] = inherit if inherit in ("all", "core", "none") else "all"
+    policy["ignore_default_excludes"] = bool(raw.get("ignore_default_excludes", True))
+    exclude = raw.get("exclude")
+    if isinstance(exclude, list):
+        policy["exclude"] = [str(item) for item in exclude if isinstance(item, str)]
+    include_only = raw.get("include_only")
+    if isinstance(include_only, list):
+        policy["include_only"] = [
+            str(item) for item in include_only if isinstance(item, str)
+        ]
+    extra = raw.get("set")
+    if isinstance(extra, dict):
+        policy["set"] = {
+            str(key): str(value) for key, value in extra.items() if value is not None
+        }
+    return policy
 
 
 def _bundled_default_config() -> Path | None:
@@ -142,13 +186,22 @@ def resolve_config_paths(path: str | Path | None = None) -> list[Path]:
     return cwd_paths
 
 
-def load_agents_prompt(directory: Path | None = None) -> str | None:
-    """读取启动目录下的 AGENTS.md，作为项目级系统提示词。
+def load_agents_prompt(
+    directory: Path | None = None, *, trusted: bool | None = None
+) -> str | None:
+    """读取启动目录下的 ``AGENTS.md`` 作为项目级系统提示词。
 
-    文件不存在或内容为空时返回 None。
+    按目录信任：**只有受信任目录**才加载。``trusted`` 为 ``None`` 时查用户级信任表
+    （见 :mod:`mini_agent.core.trust`）；未决定一律按不受信任处理。
+    文件不存在、内容为空、或目录不受信任时返回 ``None``。
     """
-    path = (directory or Path.cwd()) / AGENTS_FILENAME
+    target = directory or Path.cwd()
+    path = target / AGENTS_FILENAME
     if not path.is_file():
+        return None
+    if trusted is None:
+        trusted = get_trust(target) is True
+    if not trusted:
         return None
     content = path.read_text(encoding="utf-8").strip()
     return content or None
@@ -192,7 +245,9 @@ def _resolve_provider(
     )
 
 
-def load_settings(path: str | Path | None = None) -> Settings:
+def load_settings(
+    path: str | Path | None = None, *, agents_trust: bool | None = None
+) -> Settings:
     config_paths = resolve_config_paths(path)
     existing = [p for p in config_paths if p.exists()]
     if not existing:
@@ -222,7 +277,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
     system_prompt = os.getenv("MINI_AGENT_SYSTEM_PROMPT") or agent_raw.get(
         "system_prompt", DEFAULT_SYSTEM_PROMPT
     )
-    if agents_prompt := load_agents_prompt():
+    if agents_prompt := load_agents_prompt(trusted=agents_trust):
         system_prompt = f"{system_prompt}\n\n{agents_prompt}"
 
     reasoning_effort = normalize_reasoning_effort(
@@ -264,4 +319,5 @@ def load_settings(path: str | Path | None = None) -> Settings:
             title_max_chars=title_max_chars,
         ),
         context_window_explicit=context_window_explicit,
+        shell_env_policy=_parse_shell_env_policy(raw.get("shell_environment_policy")),
     )

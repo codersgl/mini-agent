@@ -58,6 +58,10 @@ def config_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_env: None
 ) -> Path:
     monkeypatch.chdir(tmp_path)
+    # AGENTS.md 现在只有在受信任目录才加载；默认信任本测试目录，保持既有用例语义。
+    from mini_agent.core.trust import set_trust
+
+    set_trust(tmp_path, True)
     return tmp_path
 
 
@@ -242,10 +246,12 @@ def test_context_window_falls_back_to_default_for_unknown_model(
 
 
 def test_context_window_explicit_flag(tmp_path: Path) -> None:
-    assert load_settings(_write_config(tmp_path, CONFIG)).context_window_explicit is True
+    explicit = load_settings(_write_config(tmp_path, CONFIG))
+    assert explicit.context_window_explicit is True
 
     omitted = CONFIG.replace("context_window = 32000\n", "")
-    assert load_settings(_write_config(tmp_path, omitted)).context_window_explicit is False
+    inferred = load_settings(_write_config(tmp_path, omitted))
+    assert inferred.context_window_explicit is False
 
 
 def test_falls_back_to_bundled_default_config(
@@ -280,3 +286,70 @@ def test_user_config_wins_over_bundled_default(
 
     assert settings.model.model_name == "test-model"
 
+
+
+def test_shell_environment_policy_defaults_empty(tmp_path: Path) -> None:
+    settings = load_settings(_write_config(tmp_path, CONFIG))
+    assert settings.shell_env_policy == {}
+
+
+def test_shell_environment_policy_is_parsed(tmp_path: Path) -> None:
+    config = CONFIG + textwrap.dedent(
+        """
+        [shell_environment_policy]
+        inherit = "core"
+        ignore_default_excludes = false
+        exclude = ["*_PASSWORD*"]
+        include_only = ["PATH", "HOME"]
+        set = { EXTRA = "1" }
+        """
+    )
+    settings = load_settings(_write_config(tmp_path, config))
+
+    policy = settings.shell_env_policy
+    assert policy["inherit"] == "core"
+    assert policy["ignore_default_excludes"] is False
+    assert "*_PASSWORD*" in policy["exclude"]
+    assert policy["include_only"] == ["PATH", "HOME"]
+    assert policy["set"] == {"EXTRA": "1"}
+
+
+def test_home_dir_respects_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from mini_agent.core.config import home_dir
+
+    monkeypatch.setenv("MINI_AGENT_HOME", str(tmp_path / "custom"))
+    assert home_dir() == tmp_path / "custom"
+
+
+def test_home_dir_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mini_agent.core.config import home_dir
+
+    monkeypatch.delenv("MINI_AGENT_HOME", raising=False)
+    assert home_dir() == Path.home() / ".mini-agent"
+
+
+def test_agents_md_skipped_when_untrusted(config_dir: Path) -> None:
+    from mini_agent.core.trust import set_trust
+
+    set_trust(config_dir, False)
+    settings = _load_in_dir(
+        config_dir, {"config.toml": CONFIG, "AGENTS.md": "秘密规则"}
+    )
+    assert settings.agent.system_prompt == "hi"
+
+
+def test_agents_md_skipped_when_unknown(monkeypatch, tmp_path: Path) -> None:
+    from mini_agent.core.config import load_agents_prompt
+
+    # 未知信任状态（从未决定）一律不加载。
+    (tmp_path / "AGENTS.md").write_text("rules", encoding="utf-8")
+    assert load_agents_prompt(tmp_path) is None
+
+
+def test_agents_md_trusted_param_overrides_store(tmp_path: Path) -> None:
+    from mini_agent.core.config import load_agents_prompt
+
+    (tmp_path / "AGENTS.md").write_text("rules", encoding="utf-8")
+    # 显式 trusted=True 时即使 store 未记录也加载。
+    assert load_agents_prompt(tmp_path, trusted=True) == "rules"
+    assert load_agents_prompt(tmp_path, trusted=False) is None

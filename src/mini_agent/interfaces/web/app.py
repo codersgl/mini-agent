@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 from ...core.config import load_settings, normalize_reasoning_effort
 from ...core.errors import ConfigError, MiniAgentError
 from ...storage import SqliteHistoryStore
+from .security import SecurityConfig, SecurityMiddleware
 from .sessions import SessionManager
 
 
@@ -35,7 +37,8 @@ class _NoCacheStaticFiles(StaticFiles):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1)
+    # 单条消息上限，避免超大输入撑爆内存 / 上下文。
+    message: str = Field(min_length=1, max_length=100_000)
 
 
 class SessionInfo(BaseModel):
@@ -109,10 +112,8 @@ def default_static_dir() -> Path | None:
     module_dir = Path(__file__).resolve().parent
     candidates = [module_dir / "static"]
     # 开发布局：.../src/mini_agent/interfaces/web/app.py -> <repo>/web
-    try:
+    with contextlib.suppress(IndexError):
         candidates.append(module_dir.parents[3] / "web")
-    except IndexError:
-        pass
     candidates.append(Path.cwd() / "web")
     for candidate in candidates:
         if candidate.is_dir():
@@ -124,12 +125,16 @@ def create_app(
     manager: SessionManager | None = None,
     *,
     db_path: str | Path = "sessions.db",
-    static_dir: str | Path | None | _AutoStatic = _AUTO_STATIC,
+    static_dir: str | Path | _AutoStatic | None = _AUTO_STATIC,
+    security: SecurityConfig | None = None,
 ) -> FastAPI:
     """构建应用；``manager`` 可由测试注入（配合假模型，避免真实请求）。
 
     ``static_dir`` 省略时自动定位内置前端（见 :func:`default_static_dir`）；
     显式传入 ``None`` 可关闭静态挂载（仅 API）。
+
+    ``security`` 省略时按默认策略生成一次性 token 并强制鉴权；实例挂在
+    ``app.state.security`` 上，便于取得 ``token``（例如打印带 token 的访问地址）。
     """
     app = FastAPI(title="mini-agent", version="0.1.0")
     if manager is None:
@@ -138,6 +143,9 @@ def create_app(
             settings=load_settings(),
         )
     app.state.sessions = manager
+    if security is None:
+        security = SecurityConfig()
+    app.state.security = security
 
     @app.post("/sessions", response_model=SessionInfo, status_code=201)
     def create_session(replaces: str | None = None) -> SessionInfo:
@@ -320,6 +328,7 @@ def create_app(
             name="web",
         )
 
+    app.add_middleware(SecurityMiddleware, config=security)
     return app
 
 

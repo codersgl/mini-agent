@@ -19,9 +19,14 @@ TestClient = pytest.importorskip(
     "fastapi.testclient", reason="需要安装 web extra: uv sync --extra web"
 ).TestClient
 
-from mini_agent.interfaces.web import SessionManager, create_app
+from mini_agent.interfaces.web import (  # noqa: E402 - 需先 importorskip 装 web extra
+    SecurityConfig,
+    SessionManager,
+    create_app,
+)
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+TEST_TOKEN = "test-token"
 
 
 class EchoModel:
@@ -122,7 +127,15 @@ def make_client(tmp_path: Path):
             store=SqliteHistoryStore(db_path),
             factory=_factory(model or EchoModel()),
         )
-        return TestClient(create_app(manager, static_dir=None))
+        client = TestClient(
+            create_app(
+                manager,
+                static_dir=None,
+                security=SecurityConfig(token=TEST_TOKEN),
+            )
+        )
+        client.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
+        return client
 
     return factory
 
@@ -300,7 +313,12 @@ def test_serves_static_frontend(tmp_path: Path) -> None:
         store=SqliteHistoryStore(tmp_path / "sessions.db"),
         factory=_factory(EchoModel()),
     )
-    client = TestClient(create_app(manager, static_dir=WEB_DIR))
+    client = TestClient(
+        create_app(
+            manager, static_dir=WEB_DIR, security=SecurityConfig(token=TEST_TOKEN)
+        )
+    )
+    client.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
 
     index = client.get("/")
     assert index.status_code == 200
@@ -341,7 +359,10 @@ def test_create_app_serves_frontend_without_explicit_static_dir(
         factory=_factory(EchoModel()),
     )
     # 不传 static_dir：应自动定位内置/仓库内的前端并挂载。
-    client = TestClient(create_app(manager))
+    client = TestClient(
+        create_app(manager, security=SecurityConfig(token=TEST_TOKEN))
+    )
+    client.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
 
     index = client.get("/")
     assert index.status_code == 200
@@ -586,3 +607,133 @@ def test_delete_unknown_session_returns_404(make_client) -> None:
     response = client.delete("/sessions/does-not-exist")
 
     assert response.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Web 安全：一次性 token 鉴权 + Host/Origin/CSRF/体积/限流
+# --------------------------------------------------------------------------- #
+
+
+def _secure_client(tmp_path: Path, *, auth: bool = True, model=None, **cfg):
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        factory=_factory(model or EchoModel()),
+    )
+    app = create_app(
+        manager,
+        static_dir=None,
+        security=SecurityConfig(token=TEST_TOKEN, **cfg),
+    )
+    client = TestClient(app)
+    if auth:
+        client.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
+    return client
+
+
+def test_api_requires_token(tmp_path: Path) -> None:
+    client = _secure_client(tmp_path, auth=False)
+    assert client.get("/sessions").status_code == 401
+    assert client.post("/sessions").status_code == 401
+    # 未授权不应产生副作用
+    assert client.get("/sessions").status_code == 401
+
+
+def test_api_rejects_wrong_token(tmp_path: Path) -> None:
+    client = _secure_client(tmp_path, auth=False)
+    client.headers["Authorization"] = "Bearer not-the-token"
+    assert client.get("/sessions").status_code == 401
+
+
+def test_valid_token_allows_api(tmp_path: Path) -> None:
+    client = _secure_client(tmp_path)
+    assert client.get("/sessions").status_code == 200
+    assert client.post("/sessions").status_code == 201
+
+
+def test_static_is_public_but_api_is_not(tmp_path: Path) -> None:
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        factory=_factory(EchoModel()),
+    )
+    client = TestClient(
+        create_app(
+            manager, static_dir=WEB_DIR, security=SecurityConfig(token=TEST_TOKEN)
+        )
+    )
+    # 静态页无需 token 即可加载（前端随后用地址里的 token 自举）。
+    assert client.get("/").status_code == 200
+    # 但 API 仍然要 token。
+    assert client.get("/sessions").status_code == 401
+
+
+def test_bodyless_write_allowed(tmp_path: Path) -> None:
+    # 无 body 的 POST /sessions 不应被 JSON 规则误伤。
+    client = _secure_client(tmp_path)
+    assert client.post("/sessions").status_code == 201
+
+
+def test_write_with_form_content_type_rejected(tmp_path: Path) -> None:
+    client = _secure_client(tmp_path)
+    session_id = _new_session(client)
+    # 模拟跨站表单提交（带 body、非 JSON）→ 415，挡 CSRF。
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        content="message=hi",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert response.status_code == 415
+
+
+def test_origin_check_blocks_cross_site(tmp_path: Path) -> None:
+    client = _secure_client(
+        tmp_path, allowed_origins=("http://127.0.0.1:8000",)
+    )
+    response = client.post(
+        "/sessions", headers={"Origin": "http://evil.example"}
+    )
+    assert response.status_code == 403
+    # 同源 Origin 放行。
+    ok = client.post(
+        "/sessions", headers={"Origin": "http://127.0.0.1:8000"}
+    )
+    assert ok.status_code == 201
+
+
+def test_host_check_blocks_foreign_host(tmp_path: Path) -> None:
+    # TestClient 默认 Host 是 testserver，不在允许列表 → 403（挡 DNS rebinding）。
+    client = _secure_client(tmp_path, allowed_hosts=("127.0.0.1:8000",))
+    assert client.get("/sessions").status_code == 403
+
+
+def test_oversized_body_rejected(tmp_path: Path) -> None:
+    client = _secure_client(tmp_path, max_body=10)
+    response = client.post(
+        "/sessions/demo/messages", json={"message": "x" * 100}
+    )
+    assert response.status_code == 413
+
+
+def test_security_headers_present(tmp_path: Path) -> None:
+    client = _secure_client(tmp_path)
+    response = client.get("/sessions")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "content-security-policy" in response.headers
+
+
+def test_rate_limit_blocks_after_threshold(tmp_path: Path) -> None:
+    client = _secure_client(tmp_path, rate_limit=3, rate_window=60)
+    assert client.get("/sessions").status_code == 200
+    assert client.get("/sessions").status_code == 200
+    assert client.get("/sessions").status_code == 200
+    # 第四个受保护请求被限流。
+    assert client.get("/sessions").status_code == 429
+
+
+def test_message_length_limit_rejected(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+    response = client.post(
+        f"/sessions/{session_id}/messages", json={"message": "x" * 100_001}
+    )
+    assert response.status_code == 422

@@ -105,6 +105,8 @@ class Agent:
         # 历史一旦变化（新增消息、压缩、重置）即失效，回退到启发式估算。
         self._context_tokens: int | None = None
         self._context_tokens_len: int = -1
+        # 工具 schema 的 token 开销是静态的，缓存一次即可，避免每次估算都重算。
+        self._tool_schema_tokens_cache: int | None = None
 
     @property
     def history(self) -> list[Context]:
@@ -149,14 +151,17 @@ class Agent:
         return estimate_context_tokens(self._history) + self._tool_schema_tokens()
 
     def _tool_schema_tokens(self) -> int:
-        """估算随每次请求发送的工具定义开销（没有工具时为 0）。"""
+        """估算随每次请求发送的工具定义开销（没有工具时为 0）。结果静态，缓存一次。"""
+        if self._tool_schema_tokens_cache is not None:
+            return self._tool_schema_tokens_cache
         try:
             schemas = self.tools.schemas()
         except Exception:  # noqa: BLE001 - 估算失败不应影响主流程
             return 0
-        if not schemas:
-            return 0
-        return estimate_tokens(json.dumps(schemas, ensure_ascii=False))
+        self._tool_schema_tokens_cache = (
+            estimate_tokens(json.dumps(schemas, ensure_ascii=False)) if schemas else 0
+        )
+        return self._tool_schema_tokens_cache
 
     def reset(self) -> None:
         self._history = [self._system_prompt]
@@ -390,11 +395,11 @@ def _render_transcript(messages: Sequence[Context]) -> str:
         elif isinstance(message, AssistantMessage):
             if message.content:
                 blocks.append(f"[助手]\n{message.content}")
-            for call in message.tool_calls:
-                blocks.append(
-                    f"[助手请求工具 {call.tool_name}] "
-                    f"{json.dumps(call.params, ensure_ascii=False)}"
-                )
+            blocks.extend(
+                f"[助手请求工具 {call.tool_name}] "
+                f"{json.dumps(call.params, ensure_ascii=False)}"
+                for call in message.tool_calls
+            )
         elif isinstance(message, SummaryMessage):
             blocks.append(f"[历史摘要]\n{message.content}")
         elif isinstance(message, UserMessage):

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
+import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .base import ToolRegistry
@@ -26,6 +29,11 @@ SKIP_DIRS = {
 }
 
 DEFAULT_MAX_RESULTS = 200
+# grep 单文件读取上限与整次搜索的时间预算，避免超大文件 / 灾难性正则拖死进程。
+GREP_MAX_BYTES = 2_000_000
+GREP_DEADLINE_SECONDS = 15.0
+# glob 单次扫描的文件数量上限，避免在巨型目录树上构建超大列表。
+GLOB_MAX_SCAN = 20_000
 
 
 @dataclass(kw_only=True)
@@ -70,16 +78,20 @@ class GlobTool(WorkspaceTool):
             raise NotADirectoryError(f"这不是一个目录: {params.get('path', '.')}")
 
         limit = _max_results(params.get("max_results"))
-        matches = sorted(
-            path
-            for path in base.glob(pattern)
-            if path.is_file() and not _has_skipped_part(path)
-        )
+        matches: list[Path] = []
+        capped = False
+        for path in _iter_matches(base, pattern):
+            matches.append(path)
+            if len(matches) >= GLOB_MAX_SCAN:
+                capped = True
+                break
+        matches.sort()
         if not matches:
             return "未找到匹配的文件"
         lines = [self._display(path) for path in matches[:limit]]
-        if len(matches) > limit:
-            lines.append(f"...（共 {len(matches)} 项，已截断到 {limit} 项）")
+        if len(matches) > limit or capped:
+            shown = len(matches) if not capped else f"≥{len(matches)}"
+            lines.append(f"...（共 {shown} 项，已截断到 {limit} 项）")
         return "\n".join(lines)
 
 
@@ -123,6 +135,9 @@ class GrepTool(WorkspaceTool):
             "required": ["pattern"],
         }
     )
+    # 单文件读取上限与整次搜索时间预算。
+    max_bytes: int = GREP_MAX_BYTES
+    deadline_seconds: float = GREP_DEADLINE_SECONDS
 
     def __call__(self, params: dict[str, Any]) -> str:
         pattern = params.get("pattern")
@@ -145,14 +160,19 @@ class GrepTool(WorkspaceTool):
 
         results: list[str] = []
         total = 0
+        deadline = time.monotonic() + max(0.0, self.deadline_seconds)
+        timed_out = False
         for path in _iter_files(base):
+            if time.monotonic() > deadline:
+                timed_out = True
+                break
             relative = self._display(path)
             if include and not (
                 fnmatch.fnmatch(path.name, include)
                 or fnmatch.fnmatch(relative, include)
             ):
                 continue
-            text = _read_text(path)
+            text = _read_text(path, self.max_bytes)
             if text is None:
                 continue
             for number, line in enumerate(text.splitlines(), start=1):
@@ -162,25 +182,40 @@ class GrepTool(WorkspaceTool):
                         results.append(f"{relative}:{number}: {line}")
 
         if not results:
-            return "未找到匹配内容"
+            return "未找到匹配内容" if not timed_out else "未找到匹配内容（搜索已超时）"
         if total > limit:
             results.append(f"...（共 {total} 行匹配，已截断到 {limit} 行）")
+        if timed_out:
+            results.append("...（搜索超时，结果可能不完整）")
         return "\n".join(results)
 
 
-def _has_skipped_part(path: Path) -> bool:
-    return any(part in SKIP_DIRS for part in path.parts)
+def _iter_matches(base: Path, pattern: str) -> Iterator[Path]:
+    """遍历目录并按 glob 模式产出**文件**路径，同时剪枝 :data:`SKIP_DIRS`。
+
+    与 ``base.glob(pattern)`` 的区别在于：遍历改用 ``os.walk`` 并**在进入重型目录
+    （``.git`` / ``.venv`` / ``node_modules`` 等）之前就从 ``dirnames`` 里剔除它们**，
+    从而避免白走整棵依赖树；匹配用 ``PurePath.full_match``（3.13+）复刻 ``Path.glob``
+    的相对路径语义（``**`` 匹配零或多层目录、``*.py`` 不匹配子目录）。
+    """
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS]
+        for name in filenames:
+            path = Path(dirpath) / name
+            relative = path.relative_to(base).as_posix()
+            if PurePosixPath(relative).full_match(pattern):
+                yield path
 
 
-def _iter_files(base: Path):
+def _iter_files(base: Path) -> Iterator[Path]:
+    """遍历 ``base`` 下的所有文件，剪枝 :data:`SKIP_DIRS`（不进入重型目录）。"""
     if base.is_file():
         yield base
         return
-    for path in base.rglob("*"):
-        if _has_skipped_part(path):
-            continue
-        if path.is_file():
-            yield path
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS]
+        for name in filenames:
+            yield Path(dirpath) / name
 
 
 def _max_results(value: object) -> int:
@@ -193,9 +228,11 @@ def _max_results(value: object) -> int:
     return value
 
 
-def _read_text(path: Path) -> str | None:
-    """读取文本文件；遇到二进制内容返回 None。"""
+def _read_text(path: Path, max_bytes: int | None = None) -> str | None:
+    """读取文本文件；超过大小上限或遇到二进制内容返回 None。"""
     try:
+        if max_bytes is not None and path.stat().st_size > max_bytes:
+            return None
         data = path.read_bytes()
     except OSError:
         return None

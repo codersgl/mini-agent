@@ -16,6 +16,7 @@ from ..core.config import (
     normalize_reasoning_effort,
 )
 from ..core.errors import ConfigError, MiniAgentError
+from ..core.trust import get_trust, set_trust
 
 EXIT_COMMANDS = {"exit", "quit"}
 
@@ -107,6 +108,45 @@ def _repl(agent: Agent) -> int:
             print(f"error: {exc}", file=sys.stderr)
 
 
+def _resolve_agents_trust(trust_here: bool) -> bool | None:
+    """决定当前目录的 AGENTS.md 是否加载。
+
+    ``--trust-here`` 直接信任；否则查用户级信任表：已决定则沿用；未决定时交互式询问，
+    非交互（管道 / 服务）一律按不受信任处理，避免被仓库自带的 AGENTS.md 注入。
+    """
+    cwd = Path.cwd()
+    agents = cwd / "AGENTS.md"
+    if trust_here:
+        set_trust(cwd, True)
+        print(f"已信任当前目录：{cwd}（AGENTS.md 将作为项目指令加载）")
+
+    if not agents.is_file():
+        return True if trust_here else None
+
+    existing = get_trust(cwd)
+    if existing is not None:
+        return existing
+
+    if not sys.stdin.isatty():
+        print(
+            "warning: 当前目录未受信任，AGENTS.md 不会被加载。"
+            "如需加载，运行 `mini-agent --trust-here`。",
+            file=sys.stderr,
+        )
+        return False
+
+    try:
+        answer = input(f"是否信任此目录的 AGENTS.md？（{cwd}）[y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    trusted = answer in ("y", "yes")
+    set_trust(cwd, trusted)
+    if not trusted:
+        print("已标记为不受信任，AGENTS.md 不会被加载。")
+    return trusted
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="mini-agent",
@@ -126,11 +166,17 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="思考强度；覆盖配置文件，默认沿用模型行为",
     )
+    parser.add_argument(
+        "--trust-here",
+        action="store_true",
+        help="信任当前目录，允许把其 AGENTS.md 作为项目指令加载",
+    )
     args = parser.parse_args(argv)
 
     load_dotenv()
+    agents_trust = _resolve_agents_trust(args.trust_here)
     try:
-        agent = build_agent(load_settings(args.config))
+        agent = build_agent(load_settings(args.config, agents_trust=agents_trust))
     except MiniAgentError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

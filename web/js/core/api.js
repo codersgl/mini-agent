@@ -1,12 +1,20 @@
-/* HTTP 传输层：统一 JSON 头与错误信息提取。 */
+/* HTTP 传输层：统一 JSON 头、鉴权头与错误信息提取。 */
+
+import { authHeaders } from "./auth.js";
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export async function api(path, options = {}) {
   const { headers, ...rest } = options;
+  const method = (rest.method || "GET").toUpperCase();
+  const changing = !SAFE_METHODS.has(method);
   const response = await fetch(path, {
     ...rest,
     headers: {
       Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      // 改写类请求统一带 JSON 头：后端据此挡跨站表单 CSRF（无 body 的 POST/DELETE 也带上）。
+      ...(changing ? { "Content-Type": "application/json" } : {}),
+      ...authHeaders(),
       ...(headers || {}),
     },
   });

@@ -72,12 +72,14 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
 完、在空目录里运行），则回退到随包分发的默认配置
 `mini_agent/default_config.toml`，其内容与仓库根的 `config.toml` 一致。
 
-启动目录下的 `AGENTS.md`（若存在）会作为项目级指令追加到基础 `system_prompt`
-之后，用于给 Agent 提供项目约定。
+启动目录下的 `AGENTS.md`（若存在）**仅在该目录被信任时**作为项目级指令追加到基础
+`system_prompt` 之后，用于给 Agent 提供项目约定。首次在有 `AGENTS.md` 的目录运行
+会询问是否信任（记入 `~/.mini-agent/trust.json`）；也可用 `--trust-here` 显式信任。
+非交互入口（如 `mini-agent-web`）对未信任目录默认**不加载**，避免被仓库内容注入。
 
 - `[providers.*]`：`base_url`、`api_key_env`、`timeout`、`max_retries`。
-- `[agent]`：`provider`、`model`、`system_prompt`（基础提示词，会被启动目录的
-  `AGENTS.md` 追加）。
+- `[agent]`：`provider`、`model`、`system_prompt`（基础提示词；受信任目录的
+  `AGENTS.md` 会追加在其后）。
   - `reasoning_effort`：思考强度，`none|minimal|low|medium|high|xhigh|max`；
     留空使用模型默认。DeepSeek 会自动映射 `thinking` 开关。
   - `context_window`：上下文窗口大小（tokens），用于用量显示与压缩提示。留空时
@@ -86,13 +88,18 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
     或默认值；显式配置始终优先。
   - `compact_keep_recent`：`/compact` 时保留的最近对话轮数。
   - `title_max_chars`：会话自动命名标题的最大字符数（默认 20）。
+- `[shell_environment_policy]`：`bash` 子进程的环境变量策略。
+  `inherit`（`all|core|none`）、`ignore_default_excludes`（设为 `false` 即丢弃
+  `*KEY*`/`*SECRET*`/`*TOKEN*`）、`exclude`、`include_only`、`set`。默认不脱敏。
+- `[hooks]`：**仅从用户级 `~/.mini-agent/config.toml` 读取**（绝不来自仓库）的生命
+  周期钩子。支持 `pre_bash`（非零退出即拦截命令）与 `post_bash`（审计/通知）。
 - 主循环不设步数上限：模型不再请求工具时结束；CLI 用 `Ctrl+C`、Web 用停止按钮
   可随时中断，中断后的历史仍可继续使用。
 - 环境变量覆盖：`MINI_AGENT_PROVIDER`、`MINI_AGENT_MODEL`、
   `MINI_AGENT_BASE_URL`、`MINI_AGENT_TIMEOUT`、`MINI_AGENT_MAX_RETRIES`、
   `MINI_AGENT_SYSTEM_PROMPT`、`MINI_AGENT_REASONING_EFFORT`、
   `MINI_AGENT_CONTEXT_WINDOW`、`MINI_AGENT_COMPACT_KEEP_RECENT`、
-  `MINI_AGENT_TITLE_MAX_CHARS`。
+  `MINI_AGENT_TITLE_MAX_CHARS`、`MINI_AGENT_HOME`（用户级目录，默认 `~/.mini-agent`）。
 
 ## 内置工具
 
@@ -112,10 +119,12 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
 
 ## 接口
 
-- **CLI**：`mini-agent`，单轮提问或交互模式；支持 `--reasoning-effort` 与
-  `/compact`、`/context`、`/thinking <level>`、`/reset`、`/help`。
+- **CLI**：`mini-agent`，单轮提问或交互模式；支持 `--reasoning-effort`、`--trust-here`
+  与 `/compact`、`/context`、`/thinking <level>`、`/reset`、`/help`。
 - **Web**：`mini-agent-web`，默认监听 `127.0.0.1`，提供 HTTP / SSE 接口，
-  并托管内置聊天前端；页面上可切换思考强度、查看上下文用量并一键压缩。
+  并托管内置聊天前端；启动打印带一次性 `?token=` 的访问地址，接口需
+  `Authorization: Bearer`；会话库默认存于 `~/.mini-agent/sessions.db`（目录 0700、
+  文件 0600，`--db` 可覆盖）。页面上可切换思考强度、查看上下文用量并一键压缩。
 
 详细协议与会话约束见
 [`src/mini_agent/interfaces/web/README.md`](src/mini_agent/interfaces/web/README.md)。
@@ -142,7 +151,8 @@ mini-agent/
 
 ```bash
 uv sync --extra dev --extra web
-uv run pytest -v
+uv run pytest -v          # 单元测试
+uv run ruff check .       # 代码风格与常见缺陷检查
 ```
 
 前端（可选）仍为零构建，Node.js 只用于开发期的测试与 lint：
@@ -172,8 +182,21 @@ print(any('/static/index.html' in n for n in z.namelist()), \
 ```
 
 
+## 安全
+
+mini-agent 是一个**本地工具，以你的身份、你的权限运行，默认无沙箱**（`bash` 工具
+可执行任意命令）。默认只监听 `127.0.0.1`，但在把它暴露到局域网/公网、或在不受信任
+的仓库里运行之前，请先阅读 [安全模型](docs/security.md)；对不可信代码，请用
+[容器](docs/container.md) 兜底。
+
+`mini-agent-web` 启动时会在终端打印带一次性 `?token=` 的访问地址，请用**该地址**
+打开控制台；接口要求 `Authorization: Bearer`，未带 token 的请求一律 `401`（详见
+[安全模型 §2](docs/security.md)）。
+
 ## 更多文档
 
+- [`docs/security.md`](docs/security.md)：安全模型与威胁边界
+- [`docs/container.md`](docs/container.md)：在容器里运行 mini-agent
 - [`src/mini_agent/README.md`](src/mini_agent/README.md)：包结构、分层约定与扩展指南
 - [`src/mini_agent/core/README.md`](src/mini_agent/core/README.md)：核心不变量、端口与事件模型
 - [`src/mini_agent/interfaces/README.md`](src/mini_agent/interfaces/README.md)：接口层职责

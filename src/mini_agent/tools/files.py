@@ -8,6 +8,9 @@ from typing import Any
 from .base import ToolRegistry
 from .paths import WorkspaceTool
 
+# 单次 read_file 允许读入的字节上限；超过时要求用 offset/limit 分段读。
+DEFAULT_MAX_BYTES = 2_000_000
+
 
 @dataclass(kw_only=True)
 class ReadFileTool(WorkspaceTool):
@@ -38,6 +41,8 @@ class ReadFileTool(WorkspaceTool):
             "required": ["path"],
         }
     )
+    # 不指定 limit 时，文件超过此字节上限则拒绝，提示用 offset/limit 分段读。
+    max_bytes: int = DEFAULT_MAX_BYTES
 
     def __call__(self, params: dict[str, Any]) -> str:
         path = self._resolve(params.get("path"))
@@ -46,17 +51,26 @@ class ReadFileTool(WorkspaceTool):
         if path.is_dir():
             raise IsADirectoryError(f"这是一个目录而不是文件: {params.get('path')}")
 
-        text = path.read_text(encoding="utf-8", errors="replace")
-        lines = text.splitlines()
-
         offset = _as_positive_int(params.get("offset"), "offset", default=1)
-        start = offset - 1
-        limit = params.get("limit")
-        if limit is None:
-            selected = lines[start:]
-        else:
-            limit = _as_positive_int(limit, "limit")
-            selected = lines[start : start + limit]
+        raw_limit = params.get("limit")
+        limit = None if raw_limit is None else _as_positive_int(raw_limit, "limit")
+
+        size = path.stat().st_size
+        if limit is None and size > self.max_bytes:
+            raise ValueError(
+                f"文件过大（{size} 字节，上限 {self.max_bytes}），"
+                "请用 offset/limit 分段读取"
+            )
+
+        # 按行流式读取，避免把大文件整段读入内存。
+        selected: list[str] = []
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            for number, raw in enumerate(handle, start=1):
+                if number < offset:
+                    continue
+                if limit is not None and (number - offset) >= limit:
+                    break
+                selected.append(raw.rstrip("\n"))
 
         if not selected:
             return f"{self._display(path)} 在该范围内没有内容"

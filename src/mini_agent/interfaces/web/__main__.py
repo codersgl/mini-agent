@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import sys
 from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv
 
-from ...core.config import load_settings
+from ...core.config import home_dir, load_settings
 from ...core.errors import MiniAgentError
+from ...core.trust import get_trust, set_trust
 from ...storage import SqliteHistoryStore
 from .app import create_app
+from .security import SecurityConfig
 from .sessions import SessionManager
+
+
+def _chmod(path: Path, mode: int) -> None:
+    """尽力收紧权限（Windows 等无此语义时忽略）。"""
+    with contextlib.suppress(OSError):
+        os.chmod(path, mode)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,8 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path("sessions.db"),
-        help="会话持久化文件",
+        default=None,
+        help="会话持久化文件（默认 ~/.mini-agent/sessions.db，目录与文件会收紧权限）",
     )
     parser.add_argument(
         "--config",
@@ -41,22 +51,77 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="前端静态目录；默认自动使用内置前端（打包在包内）",
     )
+    parser.add_argument(
+        "--trust-here",
+        action="store_true",
+        help="信任当前目录，允许把其 AGENTS.md 作为项目指令加载",
+    )
     args = parser.parse_args(argv)
 
     load_dotenv()
+
+    # 目录信任：web 为非交互入口，未信任目录默认不加载 AGENTS.md（防注入）。
+    agents_trust: bool | None = None
+    if args.trust_here:
+        set_trust(Path.cwd(), True)
+        agents_trust = True
+        print(f"已信任当前目录：{Path.cwd()}")
+    elif (Path.cwd() / "AGENTS.md").is_file() and get_trust(Path.cwd()) is None:
+        print(
+            "warning: 当前目录未受信任，AGENTS.md 不会被加载。"
+            "如需加载，加 `--trust-here`。",
+            file=sys.stderr,
+        )
+
+    # 会话库默认放在用户私有目录（~/.mini-agent），并收紧权限：
+    # 目录 0700、文件 0600，避免同机其他用户读到明文会话历史（可能含密钥）。
+    db_path = args.db
+    if db_path is None:
+        home = home_dir()
+        home.mkdir(parents=True, exist_ok=True)
+        _chmod(home, 0o700)
+        db_path = home / "sessions.db"
+
     try:
+        store = SqliteHistoryStore(db_path)
+        _chmod(db_path, 0o600)
         manager = SessionManager(
-            store=SqliteHistoryStore(args.db),
-            settings=load_settings(args.config),
+            store=store,
+            settings=load_settings(args.config, agents_trust=agents_trust),
         )
     except MiniAgentError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    app = (
-        create_app(manager, static_dir=args.static_dir)
-        if args.static_dir is not None
-        else create_app(manager)
+    # 生成一次性 token，并对回环 Host/Origin 做校验（挡 DNS rebinding / CSRF）。
+    # 绑定到 0.0.0.0/:: 时无法预知真实主机名，退化为仅靠 token（仍禁止公网裸奔）。
+    security = SecurityConfig()
+    if args.host in ("0.0.0.0", "::"):
+        security.allowed_hosts = None
+        security.allowed_origins = None
+        print(
+            "warning: 正在监听所有网卡，工具（含 bash）可被远程驱动；"
+            "请先加访问控制或用容器隔离。",
+            file=sys.stderr,
+        )
+    else:
+        hosts = {
+            f"{args.host}:{args.port}",
+            f"127.0.0.1:{args.port}",
+            f"localhost:{args.port}",
+        }
+        security.allowed_hosts = tuple(hosts)
+        security.allowed_origins = tuple(f"http://{host}" for host in hosts)
+
+    create_kwargs: dict[str, object] = {"security": security}
+    if args.static_dir is not None:
+        create_kwargs["static_dir"] = args.static_dir
+    app = create_app(manager, **create_kwargs)
+
+    display_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    print(
+        f"mini-agent web: http://{display_host}:{args.port}/?token={security.token}",
+        file=sys.stderr,
     )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0

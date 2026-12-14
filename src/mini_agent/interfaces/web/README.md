@@ -98,6 +98,9 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 
 ## 安全
 
-默认只监听回环地址。若要暴露到局域网或公网，请先收紧 `default_registry()`
-（例如只保留 `echo` 与指定 root 的文件工具），并加上鉴权；当前工具集包含
-`bash`。
+默认只监听回环地址。已内置一次性 token 鉴权（`security.py`）：`mini-agent-web`
+启动时打印带 `?token=` 的访问地址，接口要求 `Authorization: Bearer`，并校验
+`Host`（防 DNS rebinding）、改写请求的 `Origin` 与 `Content-Type`（防 CSRF），
+限制请求体大小，附加 CSP 等安全响应头。若仍要暴露到局域网或公网，请进一步收紧
+`default_registry()`（例如只保留 `echo` 与指定 root 的文件工具）；当前工具集包含
+`bash`。完整威胁模型见仓库根 [`docs/security.md`](../../../../docs/security.md)。

@@ -28,7 +28,9 @@ def effective_context_window(settings: Settings, detected: int | None) -> int:
     return settings.agent.context_window
 
 
-def _detected_context_window(model: OpenAICompatibleModel, settings: Settings) -> int | None:
+def _detected_context_window(
+    model: OpenAICompatibleModel, settings: Settings
+) -> int | None:
     key = (settings.model.provider.base_url, settings.model.model_name)
     if key not in _context_window_cache:
         fetch = getattr(model, "fetch_context_window", None)
@@ -46,7 +48,7 @@ def build_agent(
     history: Sequence[Context] | None = None,
 ) -> Agent:
     settings = settings or load_settings()
-    tools = default_registry()
+    tools = default_registry(env_policy=settings.shell_env_policy)
     model = OpenAICompatibleModel(config=settings.model, tools=tools)
 
     agent_config = settings.agent
