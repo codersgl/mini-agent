@@ -71,10 +71,6 @@ def _specs(event: str) -> list[dict[str, Any]]:
     return out
 
 
-def has_hooks(event: str) -> bool:
-    return bool(_specs(event))
-
-
 def run_event(event: str, payload: dict[str, Any]) -> tuple[bool, str]:
     """运行某事件的钩子。返回 ``(ok, reason)``。
 

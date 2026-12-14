@@ -140,6 +140,19 @@ class GrepTool(WorkspaceTool):
     deadline_seconds: float = GREP_DEADLINE_SECONDS
 
     def __call__(self, params: dict[str, Any]) -> str:
+        regex, include, limit = self._prepare(params)
+
+        base = self._resolve(params.get("path", "."))
+        if not base.exists():
+            raise FileNotFoundError(f"路径不存在: {params.get('path', '.')}")
+
+        results, total, timed_out = self._scan(base, regex, include, limit)
+        return _format_grep(results, total, limit, timed_out)
+
+    def _prepare(
+        self, params: dict[str, Any]
+    ) -> tuple[re.Pattern[str], str | None, int]:
+        """校验参数并编译正则，返回 ``(regex, include, limit)``。"""
         pattern = params.get("pattern")
         if not isinstance(pattern, str) or not pattern:
             raise ValueError("缺少参数: pattern")
@@ -149,15 +162,20 @@ class GrepTool(WorkspaceTool):
         except re.error as exc:
             raise ValueError(f"无效的正则表达式: {exc}") from exc
 
-        base = self._resolve(params.get("path", "."))
-        if not base.exists():
-            raise FileNotFoundError(f"路径不存在: {params.get('path', '.')}")
-
         include = params.get("include")
         if include is not None and not isinstance(include, str):
             raise ValueError("include 必须是字符串")
         limit = _max_results(params.get("max_results"))
+        return regex, include, limit
 
+    def _scan(
+        self,
+        base: Path,
+        regex: re.Pattern[str],
+        include: str | None,
+        limit: int,
+    ) -> tuple[list[str], int, bool]:
+        """遍历文件收集匹配行，返回 ``(结果行, 匹配总数, 是否超时)``。"""
         results: list[str] = []
         total = 0
         deadline = time.monotonic() + max(0.0, self.deadline_seconds)
@@ -167,10 +185,7 @@ class GrepTool(WorkspaceTool):
                 timed_out = True
                 break
             relative = self._display(path)
-            if include and not (
-                fnmatch.fnmatch(path.name, include)
-                or fnmatch.fnmatch(relative, include)
-            ):
+            if not _include_match(path.name, relative, include):
                 continue
             text = _read_text(path, self.max_bytes)
             if text is None:
@@ -180,14 +195,7 @@ class GrepTool(WorkspaceTool):
                     total += 1
                     if len(results) < limit:
                         results.append(f"{relative}:{number}: {line}")
-
-        if not results:
-            return "未找到匹配内容" if not timed_out else "未找到匹配内容（搜索已超时）"
-        if total > limit:
-            results.append(f"...（共 {total} 行匹配，已截断到 {limit} 行）")
-        if timed_out:
-            results.append("...（搜索超时，结果可能不完整）")
-        return "\n".join(results)
+        return results, total, timed_out
 
 
 def _iter_matches(base: Path, pattern: str) -> Iterator[Path]:
@@ -226,6 +234,25 @@ def _max_results(value: object) -> int:
     if value < 1:
         raise ValueError("max_results 必须大于 0")
     return value
+
+
+def _include_match(name: str, relative: str, include: str | None) -> bool:
+    """文件是否满足 ``include`` 通配过滤（按文件名或相对路径匹配）。"""
+    if not include:
+        return True
+    return fnmatch.fnmatch(name, include) or fnmatch.fnmatch(relative, include)
+
+
+def _format_grep(
+    results: list[str], total: int, limit: int, timed_out: bool
+) -> str:
+    if not results:
+        return "未找到匹配内容" if not timed_out else "未找到匹配内容（搜索已超时）"
+    if total > limit:
+        results.append(f"...（共 {total} 行匹配，已截断到 {limit} 行）")
+    if timed_out:
+        results.append("...（搜索超时，结果可能不完整）")
+    return "\n".join(results)
 
 
 def _read_text(path: Path, max_bytes: int | None = None) -> str | None:

@@ -31,12 +31,20 @@ class SqliteHistoryStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as conn, conn:
+        with closing(self._connect()) as conn:
+            # WAL：读写不互相阻塞，适合「一个 Web 进程 + 多个线程」的并发访问；
+            # NORMAL 同步在 WAL 下兼顾性能与崩溃安全。
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
             conn.execute(_SCHEMA)
             self._migrate(conn)
+            conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path)
+        conn = sqlite3.connect(self.path)
+        # 并发写冲突时最多等待，而不是立刻抛 "database is locked"。
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:

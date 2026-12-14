@@ -62,8 +62,11 @@ line-length = 88
 target-version = "py313"
 
 [tool.ruff.lint]
-# 在默认 E/F 之外，补齐常见缺陷与现代化/简化规则。
-select = ["E", "F", "W", "I", "B", "SIM", "PERF", "UP", "C4", "RET", "RUF", "BLE"]
+# 在默认 E/F 之外，补齐常见缺陷、现代化/简化规则，并纳入圈复杂度门禁。
+select = [
+    "E", "F", "W", "I", "B", "SIM", "PERF", "UP", "C4", "RET", "RUF", "BLE",
+    "C90", "PLR0912", "PLR0915",  # 圈复杂度 / 分支过多 / 语句过多
+]
 # 本项目大量使用全角中文标点，RUF001/002/003 的“易混字符”提示属噪声。
 ignore = ["RUF001", "RUF002", "RUF003"]
 

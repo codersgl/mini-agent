@@ -75,6 +75,31 @@ def _extract_context_window(info: Any) -> int | None:
     return number if number > 0 else None
 
 
+def _delta_reasoning(delta: Any) -> str:
+    """从流式增量里取出思考文本（DeepSeek/部分网关字段命名不一）。"""
+    reasoning = getattr(delta, "reasoning_content", None) or getattr(
+        delta, "reasoning", None
+    )
+    return reasoning if isinstance(reasoning, str) else ""
+
+
+def _accumulate_tool_calls(
+    pending: dict[int, dict[str, str]], calls: Any
+) -> None:
+    """把流式分片里的工具调用增量合并到 ``pending``（按 index 归并分片）。"""
+    for call in calls or []:
+        slot = pending.setdefault(
+            call.index or 0, {"id": "", "name": "", "arguments": ""}
+        )
+        if call.id:
+            slot["id"] = call.id
+        if call.function is not None:
+            if call.function.name:
+                slot["name"] = call.function.name
+            if call.function.arguments:
+                slot["arguments"] += call.function.arguments
+
+
 class OpenAICompatibleModel:
     def __init__(
         self,
@@ -181,27 +206,14 @@ class OpenAICompatibleModel:
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
-            reasoning = getattr(delta, "reasoning_content", None) or getattr(
-                delta, "reasoning", None
-            )
-            if isinstance(reasoning, str) and reasoning:
+            reasoning = _delta_reasoning(delta)
+            if reasoning:
                 reasoning_parts.append(reasoning)
                 yield ReasoningChunk(text=reasoning)
             if delta.content:
                 parts.append(delta.content)
                 yield TextChunk(text=delta.content)
-
-            for call in delta.tool_calls or []:
-                slot = pending.setdefault(
-                    call.index or 0, {"id": "", "name": "", "arguments": ""}
-                )
-                if call.id:
-                    slot["id"] = call.id
-                if call.function is not None:
-                    if call.function.name:
-                        slot["name"] = call.function.name
-                    if call.function.arguments:
-                        slot["arguments"] += call.function.arguments
+            _accumulate_tool_calls(pending, delta.tool_calls)
 
         tool_calls = [
             ToolRequest(

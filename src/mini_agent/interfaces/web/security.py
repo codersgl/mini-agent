@@ -93,94 +93,112 @@ class SecurityMiddleware:
             await self.app(scope, receive, send)
             return
 
-        cfg = self.config
         request = Request(scope)
-        path = scope.get("path", "")
-        method = request.method.upper()
-
-        # Host 头必须是本服务自身（挡 DNS rebinding）。
-        if cfg.allowed_hosts is not None:
-            host = request.headers.get("host", "")
-            if host not in cfg.allowed_hosts:
-                await self._reject(scope, receive, send, 403, "Not this server's host.")
-                return
-
-        protected = _is_protected(path, cfg.protected_prefix)
-        if protected and cfg.rate_limit:
-            client = scope.get("client")
-            key = client[0] if client else "unknown"
-            if not self._rate_ok(key):
-                await self._reject(
-                    scope, receive, send, 429, "Too many requests; please slow down."
-                )
-                return
-
-        if protected:
-            if method in _CHANGING_METHODS and cfg.allowed_origins is not None:
-                origin = request.headers.get("origin")
-                # 无 Origin 的同源请求（fetch 同源通常不带）放行；带了就必须同源。
-                if origin is not None and origin not in cfg.allowed_origins:
-                    await self._reject(
-                        scope, receive, send, 403, "Cross-origin request refused."
-                    )
-                    return
-
-            if method in _CHANGING_METHODS and cfg.require_json:
-                ctype = (
-                    (request.headers.get("content-type") or "")
-                    .split(";")[0]
-                    .strip()
-                    .lower()
-                )
-                has_body = self._has_body(request)
-                # 只有"带 body 或声明了 content-type"时才强制 JSON：
-                # 挡掉跨站表单（application/x-www-form-urlencoded 且有 body），
-                # 又不误伤无 body 的 POST /sessions、/reset、DELETE 等。
-                if (ctype or has_body) and ctype != "application/json":
-                    await self._reject(
-                        scope,
-                        receive,
-                        send,
-                        415,
-                        "Content-Type must be application/json.",
-                    )
-                    return
-
-            if cfg.max_body:
-                raw_len = request.headers.get("content-length")
-                if raw_len is not None:
-                    try:
-                        length = int(raw_len)
-                    except ValueError:
-                        await self._reject(
-                            scope, receive, send, 400, "Invalid Content-Length header."
-                        )
-                        return
-                    if length > cfg.max_body:
-                        await self._reject(
-                            scope, receive, send, 413, "Request body too large."
-                        )
-                        return
-
-            if cfg.require_token:
-                given = ""
-                auth = request.headers.get("authorization", "")
-                if auth.startswith("Bearer "):
-                    given = auth[7:]
-                if not given or not hmac.compare_digest(
-                    given.encode(), cfg.token.encode()
-                ):
-                    await self._reject(
-                        scope,
-                        receive,
-                        send,
-                        401,
-                        "Missing or invalid token. Open the address printed by "
-                        "mini-agent-web (it carries ?token=...).",
-                    )
-                    return
+        rejection = self._check_request(
+            request,
+            scope,
+            request.method.upper(),
+            scope.get("path", ""),
+        )
+        if rejection is not None:
+            status, detail = rejection
+            await self._reject(scope, receive, send, status, detail)
+            return
 
         await self.app(scope, receive, self._with_headers(send))
+
+    def _check_request(
+        self, request: Request, scope: Scope, method: str, path: str
+    ) -> tuple[int, str] | None:
+        """依次执行各项检查，返回第一处拒绝的 ``(状态码, 说明)``；全部通过返回 None。"""
+        # Host 头必须始终是本服务自身（挡 DNS rebinding），对静态资源也生效。
+        rejection = self._check_host(request)
+        if rejection is not None:
+            return rejection
+        if not _is_protected(path, self.config.protected_prefix):
+            return None
+        rejection = self._check_rate(scope)
+        if rejection is not None:
+            return rejection
+        if method in _CHANGING_METHODS:
+            rejection = self._check_csrf(request)
+            if rejection is not None:
+                return rejection
+        rejection = self._check_body_size(request)
+        if rejection is not None:
+            return rejection
+        return self._check_token(request)
+
+    def _check_host(self, request: Request) -> tuple[int, str] | None:
+        allowed = self.config.allowed_hosts
+        if allowed is None:
+            return None
+        if request.headers.get("host", "") in allowed:
+            return None
+        return 403, "Not this server's host."
+
+    def _check_rate(self, scope: Scope) -> tuple[int, str] | None:
+        if not self.config.rate_limit:
+            return None
+        client = scope.get("client")
+        key = client[0] if client else "unknown"
+        if self._rate_ok(key):
+            return None
+        return 429, "Too many requests; please slow down."
+
+    def _check_csrf(self, request: Request) -> tuple[int, str] | None:
+        """改写类请求的同源 Origin 校验 + JSON Content-Type 校验（挡 CSRF）。"""
+        cfg = self.config
+        origin = request.headers.get("origin")
+        # 无 Origin 的同源请求（fetch 同源通常不带）放行；带了就必须同源。
+        if (
+            cfg.allowed_origins is not None
+            and origin is not None
+            and origin not in cfg.allowed_origins
+        ):
+            return 403, "Cross-origin request refused."
+        if cfg.require_json:
+            ctype = (
+                (request.headers.get("content-type") or "")
+                .split(";")[0]
+                .strip()
+                .lower()
+            )
+            # 只有"带 body 或声明了 content-type"时才强制 JSON：挡掉跨站表单，
+            # 又不误伤无 body 的 POST /sessions、/reset、DELETE 等。
+            if (ctype or self._has_body(request)) and ctype != "application/json":
+                return 415, "Content-Type must be application/json."
+        return None
+
+    def _check_body_size(self, request: Request) -> tuple[int, str] | None:
+        cfg = self.config
+        if not cfg.max_body:
+            return None
+        raw_len = request.headers.get("content-length")
+        if raw_len is None:
+            return None
+        try:
+            length = int(raw_len)
+        except ValueError:
+            return 400, "Invalid Content-Length header."
+        if length > cfg.max_body:
+            return 413, "Request body too large."
+        return None
+
+    def _check_token(self, request: Request) -> tuple[int, str] | None:
+        cfg = self.config
+        if not cfg.require_token:
+            return None
+        given = ""
+        auth = request.headers.get("authorization", "")
+        if auth.startswith("Bearer "):
+            given = auth[7:]
+        if not given or not hmac.compare_digest(given.encode(), cfg.token.encode()):
+            return 401, (
+                "Missing or invalid token. Open the address printed by "
+                "mini-agent-web (it carries ?token=...)."
+            )
+        return None
 
     @staticmethod
     def _has_body(request: Request) -> bool:

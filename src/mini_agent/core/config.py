@@ -18,9 +18,6 @@ DEFAULT_CONTEXT_WINDOW = 131_072
 DEFAULT_COMPACT_KEEP_RECENT = 4
 DEFAULT_TITLE_MAX_CHARS = 20
 
-# bash 子进程环境策略的缺省排除项（开启脱敏时丢弃这些变量）。
-DEFAULT_ENV_EXCLUDES = ("*KEY*", "*SECRET*", "*TOKEN*")
-
 
 def home_dir() -> Path:
     """mini-agent 的用户级私有目录（会话库、用户级配置、钩子）。
