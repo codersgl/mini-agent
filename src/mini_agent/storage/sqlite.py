@@ -1,6 +1,6 @@
 """SQLite 版 HistoryStore 适配器。
 
-实现按端口拆成同一包里的若干 mixin（``sqlite_history`` / ``sqlite_session_meta`` /
+实现按端口拆成同一包里的若干职责分片（``sqlite_history`` / ``sqlite_session_meta`` /
 ``sqlite_workspace`` / ``sqlite_tasks`` / ``sqlite_turns``），本模块只负责连接与建表，
 并组合成 ``SqliteHistoryStore``。
 每次读写使用短连接，避免跨线程共享 ``sqlite3.Connection``。
@@ -12,20 +12,20 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .sqlite_history import HistoryStoreMixin
+from .sqlite_history import SqliteHistoryPart
 from .sqlite_schema import _SCHEMA
-from .sqlite_session_meta import SessionMetaMixin
-from .sqlite_tasks import TaskQueueMixin
-from .sqlite_turns import TurnQueueMixin
-from .sqlite_workspace import WorkspaceMixin
+from .sqlite_session_meta import SqliteSessionMetaPart
+from .sqlite_tasks import SqliteTaskQueuePart
+from .sqlite_turns import SqliteTurnQueuePart
+from .sqlite_workspace import SqliteWorkspacePart
 
 
 class SqliteHistoryStore(
-    HistoryStoreMixin,
-    SessionMetaMixin,
-    WorkspaceMixin,
-    TaskQueueMixin,
-    TurnQueueMixin,
+    SqliteHistoryPart,
+    SqliteSessionMetaPart,
+    SqliteWorkspacePart,
+    SqliteTaskQueuePart,
+    SqliteTurnQueuePart,
 ):
     """把会话历史、元数据、工作区与后台任务持久化到 SQLite 文件。"""
 

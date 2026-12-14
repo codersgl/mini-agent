@@ -28,6 +28,7 @@ def test_both_implementations_satisfy_every_narrow_protocol(tmp_path: Path) -> N
         SessionMetaStore,
         WorkspaceStore,
         TaskQueue,
+        TurnQueue,
         VersionedHistoryStore,
         SessionStore,
     )
@@ -105,9 +106,38 @@ def test_task_kind_records_resume(tmp_path: Path) -> None:
         assert store.get_background_task("r1")["task_kind"] == "resume"  # type: ignore[index]
 
 
-def test_sqlite_implements_turn_queue(tmp_path: Path) -> None:
-    """memory 实现只用于旧端口；TurnQueue 走 SQLite 实现（TurnScheduler 用）。"""
-    assert isinstance(SqliteHistoryStore(tmp_path / "turn.db"), TurnQueue)
+def test_turn_queue_contract(tmp_path: Path) -> None:
+    """TurnQueue 的 per-session mailbox 契约：两份实现都要满足。"""
+    for store in _stores(tmp_path):
+        store.save("s1", [])
+        base = store.get_revision("s1")
+        turn_id = store.enqueue_session_turn("s1", "user", {"message": "hi"})
+        turn = store.get_session_turn(turn_id)
+        assert turn is not None
+        assert turn["state"] == "queued" and turn["kind"] == "user"
+        assert [t["turn_id"] for t in store.list_session_turns("s1")] == [turn_id]
+        assert store.list_session_turn_sessions() == ["s1"]
+        assert store.get_session_turn_head("s1")["turn_id"] == turn_id  # type: ignore[index]
+        assert store.get_session_state("s1")["phase"] == "idle"
+
+        assert store.claim_session_turn(turn_id, "w1") is True
+        assert store.claim_session_turn(turn_id, "w1") is False
+        assert store.get_session_turn(turn_id)["attempts"] == 1  # type: ignore[index]
+
+        assert (
+            store.commit_session_turn(
+                "s1",
+                turn_id,
+                [UserMessage(content="x")],
+                expected_revision=base,
+                phase="idle",
+            )
+            is True
+        )
+        assert store.get_session_turn(turn_id)["state"] == "done"  # type: ignore[index]
+        assert store.load("s1")[-1].content == "x"
+        assert store.delete_session_turns("s1") == 1
+        assert store.list_session_turns("s1") == []
 
 
 def test_versioned_history_cas_contract(tmp_path: Path) -> None:

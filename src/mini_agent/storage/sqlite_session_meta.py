@@ -7,7 +7,7 @@ from contextlib import closing
 from ..core.history import SessionSummary
 
 
-class SessionMetaMixin:
+class SqliteSessionMetaPart:
     """SQLite 适配器：会话元数据（``SessionMetaStore`` 端口）。"""
 
     def get_title(self, session_id: str) -> str | None:

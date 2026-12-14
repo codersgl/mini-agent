@@ -28,7 +28,6 @@ from ...core.errors import ConfigError, MiniAgentError
 from ...core.events import RunFinished, TaskSuspended
 from ...core.history import Workspace
 from ...core.messages import ImageAttachment
-from ...core.tasks import TurnQueue
 from ...storage import SqliteHistoryStore
 from .schemas import (
     ChatRequest,
@@ -332,7 +331,7 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
                     reply = event.message
         except MiniAgentError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if suspended_task is not None and isinstance(manager.store, TurnQueue):
+        if suspended_task is not None:
             # 非流式路径同样要落显式状态：拦截下一条消息靠 session_state.phase。
             manager.store.set_session_state(
                 session_id,
@@ -493,9 +492,7 @@ def _sse_events(
                         )
                         title_pending = pending
                         payload["title_pending"] = pending
-                    if payload.get("type") == "task_suspended" and isinstance(
-                        manager.store, TurnQueue
-                    ):
+                    if payload.get("type") == "task_suspended":
                         manager.store.set_session_state(
                             session_id,
                             "suspended",

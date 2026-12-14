@@ -11,7 +11,7 @@ from typing import Any
 from .sqlite_schema import _TURN_SELECT, _turn_row
 
 
-class TurnQueueMixin:
+class SqliteTurnQueuePart:
     """SQLite 适配器：per-session turn mailbox（``TurnQueue`` 端口）。"""
 
     def enqueue_session_turn(

@@ -1,4 +1,4 @@
-"""Agent 的主循环与模型调用（从 agent.py 拆出的 mixin）。
+"""Agent 的主循环与模型调用（从 agent.py 拆出的职责分片）。
 
 包含 ``run`` / ``run_stream`` 的回合入口、事件守卫（回合级事务）、主事件循环、
 ``resume`` / ``notify`` 续跑入口，以及单次模型调用（流式 / 非流式）。
@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 
-from .cancel import Cancelled, CancelToken
+from .agent_host import AgentHost
+from .cancel import CancelToken
 from .errors import MiniAgentError
-from .events import ReasoningDelta, RunEvent, RunFinished, TextDelta
+from .events import RunEvent, RunFinished
 from .messages import (
     AssistantMessage,
     ImageAttachment,
@@ -19,25 +20,13 @@ from .messages import (
     ToolResponse,
     UserMessage,
 )
-from .model import MessageDone, ReasoningChunk, StreamingChatModel, TextChunk
-from .tokens import TokenUsage
 
 
-def _noop() -> None:
-    """空操作，用于把「未登记的中断回调」也当作可调用对象，省去判空分支。"""
-
-
-def _chunk_to_event(chunk: object) -> RunEvent | None:
-    """把模型流分片转成对应的运行时事件；空分片返回 None。"""
-    if isinstance(chunk, TextChunk):
-        return TextDelta(text=chunk.text) if chunk.text else None
-    if isinstance(chunk, ReasoningChunk):
-        return ReasoningDelta(text=chunk.text) if chunk.text else None
-    return None
-
-
-class AgentLoopMixin:
+class AgentLoop:
     """Agent 主循环：run / run_stream 入口、事件守卫、续跑与模型调用。"""
+
+    def __init__(self, host: AgentHost) -> None:
+        self._host = host
 
     def run(
         self,
@@ -88,9 +77,9 @@ class AgentLoopMixin:
                 "该会话有尚未应答的工具调用（挂起的后台任务回合未结束），"
                 "请等待续跑完成后再发送消息。"
             )
-        before_len = len(self._history)
-        snapshot = self._context_usage_snapshot
-        self._history.append(
+        before_len = len(self._host._history)
+        snapshot = self._host._context_usage_snapshot
+        self._host._history.append(
             UserMessage(content=message, attachments=list(attachments or []))
         )
         yield from self._guarded_events(
@@ -111,8 +100,8 @@ class AgentLoopMixin:
         try:
             yield from events
         except Exception:
-            del self._history[before_len:]
-            self._context_usage_snapshot = snapshot
+            del self._host._history[before_len:]
+            self._host._context_usage_snapshot = snapshot
             raise
 
     def _event_loop(
@@ -122,21 +111,21 @@ class AgentLoopMixin:
         while True:
             if cancel is not None:
                 cancel.raise_if_cancelled()
-            response, usage = yield from self._call_model(
+            response, usage = yield from self._host._call_model(
                 streaming=streaming, cancel=cancel
             )
-            self._history.append(response)
+            self._host._history.append(response)
             if usage is not None:
                 # prompt + completion 约等于下一步请求要发送的完整上下文规模。
-                self._context_usage_snapshot = (
+                self._host._context_usage_snapshot = (
                     usage.prompt_tokens + usage.completion_tokens,
-                    len(self._history),
+                    len(self._host._history),
                 )
             if not response.tool_calls:
-                yield RunFinished(message=response, usage=self.context_usage())
+                yield RunFinished(message=response, usage=self._host.context_usage())
                 return
 
-            suspended = yield from self._handle_tool_requests(
+            suspended = yield from self._host._handle_tool_requests(
                 response.tool_calls, cancel=cancel
             )
             if suspended:
@@ -155,9 +144,11 @@ class AgentLoopMixin:
         ``content`` 是后台任务完成后要回传给模型的工具结果；与 ``run_stream``
         一样产出 RunEvent（若再遇到挂起型调用，会再次以 TaskSuspended 结束）。
         """
-        before_len = len(self._history)
-        snapshot = self._context_usage_snapshot
-        self._history.append(ToolResponse(content=content, tool_call_id=tool_call_id))
+        before_len = len(self._host._history)
+        snapshot = self._host._context_usage_snapshot
+        self._host._history.append(
+            ToolResponse(content=content, tool_call_id=tool_call_id)
+        )
         return self._guarded_events(
             self._resume_events(streaming=streaming, cancel=cancel),
             before_len,
@@ -183,9 +174,9 @@ class AgentLoopMixin:
                 "该会话有尚未应答的工具调用（挂起的后台任务回合未结束），"
                 "请等待续跑完成后再发送消息。"
             )
-        before_len = len(self._history)
-        snapshot = self._context_usage_snapshot
-        self._history.append(NotificationMessage(content=content))
+        before_len = len(self._host._history)
+        snapshot = self._host._context_usage_snapshot
+        self._host._history.append(NotificationMessage(content=content))
         return self._guarded_events(
             self._event_loop(streaming=streaming, cancel=cancel), before_len, snapshot
         )
@@ -197,7 +188,9 @@ class AgentLoopMixin:
             remaining = self._unanswered_tool_requests()
             if not remaining:
                 break
-            suspended = yield from self._handle_tool_requests(remaining, cancel=cancel)
+            suspended = yield from self._host._handle_tool_requests(
+                remaining, cancel=cancel
+            )
             if suspended:
                 return
         yield from self._event_loop(streaming=streaming, cancel=cancel)
@@ -213,62 +206,13 @@ class AgentLoopMixin:
 
     def _unanswered_tool_requests(self) -> list[ToolRequest]:
         """最近一条带 tool_calls 的 assistant 消息里尚未被应答的调用。"""
-        for index in range(len(self._history) - 1, -1, -1):
-            message = self._history[index]
+        for index in range(len(self._host._history) - 1, -1, -1):
+            message = self._host._history[index]
             if isinstance(message, AssistantMessage) and message.tool_calls:
                 answered = {
                     item.tool_call_id
-                    for item in self._history[index + 1 :]
+                    for item in self._host._history[index + 1 :]
                     if isinstance(item, ToolResponse)
                 }
                 return [tc for tc in message.tool_calls if tc.id not in answered]
         return []
-
-    def _call_model(
-        self, *, streaming: bool, cancel: CancelToken | None = None
-    ) -> Generator[RunEvent, None, tuple[AssistantMessage, TokenUsage | None]]:
-        """调用模型；流式实现同时产出增量事件。
-
-        返回值是「完整消息 + 该次调用由 provider 报告的真实用量」，
-        用量缺失时为 None，由 :meth:`context_usage` 退回启发式估算。
-        """
-        if streaming and isinstance(self.model, StreamingChatModel):
-            return (yield from self._stream_model(cancel))
-
-        message = self.model(self._history)
-        if message.content:
-            # 非流式模型退化：整段文本作为一个增量事件。
-            yield TextDelta(text=message.content)
-        return message, getattr(self.model, "last_usage", None)
-
-    def _stream_model(
-        self, cancel: CancelToken | None
-    ) -> Generator[RunEvent, None, tuple[AssistantMessage, TokenUsage | None]]:
-        """把流式模型的增量转成运行时事件；支持经 ``cancel`` 即时中断。"""
-        response: AssistantMessage | None = None
-        # 中断时关闭底层 HTTP 流，让阻塞在读取上的迭代尽快抛错退出。
-        unregister: Callable[[], None] = _noop
-        abort = getattr(self.model, "abort", None)
-        if cancel is not None and callable(abort):
-            unregister = cancel.register(abort)
-        try:
-            for chunk in self.model.stream(self._history):
-                if cancel is not None:
-                    cancel.raise_if_cancelled()
-                event = _chunk_to_event(chunk)
-                if event is not None:
-                    yield event
-                if isinstance(chunk, MessageDone):
-                    response = chunk.message
-        except BaseException:
-            # 因中断而关闭流导致的读取异常，统一转成 Cancelled。
-            if cancel is not None and cancel.is_cancelled():
-                raise Cancelled() from None
-            raise
-        finally:
-            unregister()
-        if cancel is not None:
-            cancel.raise_if_cancelled()
-        if response is None:
-            raise RuntimeError("模型流在结束时没有给出完整消息")
-        return response, getattr(self.model, "last_usage", None)

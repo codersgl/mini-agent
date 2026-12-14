@@ -15,7 +15,7 @@
 - `providers/`：模型端口实现，唯一 import `openai` 的地方。
 - `storage/`：`core` 各存储端口（`HistoryStore` / `SessionMetaStore` / `WorkspaceStore` /
   `TaskQueue` / `TurnQueue` / `VersionedHistoryStore`）的 SQLite 实现。
-  按端口拆成 `sqlite_*.py` 的 mixin（`sqlite_history` / `sqlite_session_meta` /
+  按端口拆成 `sqlite_*.py` 的职责分片（`sqlite_history` / `sqlite_session_meta` /
   `sqlite_workspace` / `sqlite_tasks` / `sqlite_turns`），`sqlite.py` 只留连接/建表并组合成
   `SqliteHistoryStore`。
 - `tools/`：`Tool` 协议、注册表与内置工具。

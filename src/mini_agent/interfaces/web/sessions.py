@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -26,19 +26,13 @@ from ...core.errors import ConfigError
 from ...core.history import SessionStore, SessionSummary, Workspace
 from ...core.messages import ImageAttachment
 from ...core.model import ChatModel
-from ...core.tasks import TurnQueue
 from ...tools import ToolRegistry
-from .session_registry import Session, SessionRegistry
-from .tasks import SessionTaskPort
-from .title_service import TitleService
+from .session_registry import Session
+from .session_services import AgentFactory, ModelBuilder, build_session_services
 from .turn_scheduler import TurnScheduler
-from .workspace_service import DirectoryEntry, DirectoryListing, WorkspaceService
+from .workspace_service import DirectoryEntry, DirectoryListing
 
 logger = logging.getLogger(__name__)
-
-AgentFactory = Callable[..., Agent]
-# (tools, provider_name, model_name) -> (model, context_window)
-ModelBuilder = Callable[[ToolRegistry, str, str], tuple[ChatModel, int]]
 
 __all__ = [
     "AgentFactory",
@@ -66,20 +60,18 @@ class SessionManager:
         self._store = store
         self._settings = settings
         self._model_builder = model_builder
-        self._workspaces = WorkspaceService(
-            store,
-            default_workspace_root=default_workspace_root,
-            allowed_workspace_roots=allowed_workspace_roots,
-        )
-        self._registry = SessionRegistry(
+        services = build_session_services(
             store,
             settings=settings,
             factory=factory,
-            workspace_root=self._workspaces.workspace_root_for_session,
-            task_port_factory=lambda session_id: SessionTaskPort(self, session_id),
+            default_workspace_root=default_workspace_root,
+            allowed_workspace_roots=allowed_workspace_roots,
+            title_model=title_model,
         )
-        self._turn_scheduler = TurnScheduler(store, self._registry)
-        self._titles = TitleService(store, settings=settings, title_model=title_model)
+        self._workspaces = services.workspaces
+        self._registry = services.registry
+        self._turn_scheduler = services.turn_scheduler
+        self._titles = services.titles
 
     @property
     def turn_scheduler(self) -> TurnScheduler:
@@ -116,31 +108,28 @@ class SessionManager:
 
     def has_pending_continuation(self, session_id: str) -> bool:
         """该会话是否有挂起的后台任务回合（等待完成 / 正在续跑）。"""
-        # 唯一事实源：session_state / session_turns。
-        if isinstance(self._store, TurnQueue):
-            if self._store.get_session_state(session_id).get("phase") in (
-                "running",
-                "suspended",
-            ):
+        # 唯一事实源：session_state / session_turns（SessionStore 已含 TurnQueue）。
+        if self._store.get_session_state(session_id).get("phase") in (
+            "running",
+            "suspended",
+        ):
+            return True
+        if any(
+            turn.get("state") == "queued"
+            for turn in self._store.list_session_turns(session_id)
+        ):
+            return True
+        for task in self._store.list_background_tasks(session_id):
+            if task.get("status") in ("queued", "running"):
                 return True
-            if any(
-                turn.get("state") == "queued"
-                for turn in self._store.list_session_turns(session_id)
-            ):
+            # 终态但还没被 TurnScheduler 物化成 turn：也算等待续跑。
+            if self._store.get_session_turn(str(task.get("task_id"))) is None:
                 return True
-            for task in self._store.list_background_tasks(session_id):
-                if task.get("status") in ("queued", "running"):
-                    return True
-                # 终态但还没被 TurnScheduler 物化成 turn：也算等待续跑。
-                if self._store.get_session_turn(str(task.get("task_id"))) is None:
-                    return True
         return False
 
     def has_suspended_turn(self, session_id: str) -> bool:
         """该会话是否有未完成的挂起型（kind=resume）回合。"""
-        if isinstance(self._store, TurnQueue):
-            return self._store.get_session_state(session_id).get("phase") == "suspended"
-        return False
+        return self._store.get_session_state(session_id).get("phase") == "suspended"
 
     def queue_message(
         self,

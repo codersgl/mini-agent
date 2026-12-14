@@ -9,7 +9,7 @@ from contextlib import closing
 from ..core.messages import Context
 
 
-class HistoryStoreMixin:
+class SqliteHistoryPart:
     """会话历史读写（``HistoryStore`` / ``VersionedHistoryStore`` 端口）。"""
 
     def load(self, session_id: str) -> list[Context]:

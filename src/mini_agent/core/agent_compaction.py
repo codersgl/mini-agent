@@ -1,4 +1,4 @@
-"""Agent 的上下文压缩（从 agent.py 拆出的 mixin）。
+"""Agent 的上下文压缩（从 agent.py 拆出的职责分片）。
 
 包含 ``compact`` 及摘要调用所需的小工具：轮次切分（``_split_turns``）与
 对话转写（``_render_transcript``）。
@@ -10,6 +10,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .agent_host import AgentHost
 from .errors import MiniAgentError
 from .messages import (
     AssistantMessage,
@@ -87,8 +88,11 @@ def _render_transcript(messages: Sequence[Context]) -> str:
     return "\n\n".join(blocks)
 
 
-class CompactionMixin:
+class AgentCompaction:
     """上下文压缩：按轮次摘要较早对话，保留最近若干轮原文。"""
+
+    def __init__(self, host: AgentHost) -> None:
+        self._host = host
 
     def compact(self, keep_recent: int | None = None) -> CompactResult:
         """用模型把较早的对话压缩成摘要，保留最近若干轮原文。
@@ -97,9 +101,9 @@ class CompactionMixin:
         摘要以 ``SummaryMessage`` 保存：既参与后续模型请求，也不会在界面上
         伪装成用户发言。
         """
-        before = self.context_usage()
-        turns = _split_turns(self._history[1:])
-        keep = max(1, keep_recent or self._config.compact_keep_recent)
+        before = self._host.context_usage()
+        turns = _split_turns(self._host._history[1:])
+        keep = max(1, keep_recent or self._host._config.compact_keep_recent)
         if len(turns) <= keep:
             return CompactResult(
                 compacted=False,
@@ -114,13 +118,13 @@ class CompactionMixin:
         recent = [message for turn in turns[-keep:] for message in turn]
         summary = self._summarize(older)
 
-        self._history = [
-            self._system_prompt,
+        self._host._history = [
+            self._host._system_prompt,
             SummaryMessage(content=f"{SUMMARY_PREFIX}\n\n{summary}"),
             *recent,
         ]
-        self._context_usage_snapshot = None
-        after = self.context_usage()
+        self._host._context_usage_snapshot = None
+        after = self._host.context_usage()
         return CompactResult(
             compacted=True,
             summarized_turns=len(older_turns),
@@ -149,11 +153,13 @@ class CompactionMixin:
 
         避免模型在生成摘要或标题时又发起工具调用。
         """
-        tool_control = self.model if isinstance(self.model, ToolControlModel) else None
+        tool_control = (
+            self._host.model if isinstance(self._host.model, ToolControlModel) else None
+        )
         if tool_control is not None:
             tool_control.set_tools_enabled(False)
         try:
-            return self.model(prompt)
+            return self._host.model(prompt)
         finally:
             if tool_control is not None:
                 tool_control.set_tools_enabled(True)

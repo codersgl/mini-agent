@@ -9,6 +9,7 @@ FastAPI 适配层：HTTP / SSE → `SessionManager` → `Agent`。默认只监�
 | `app.py` | `create_app()`：路由、SSE、静态前端挂载 |
 | `schemas.py` | 请求/响应 Pydantic 模型与图片附件校验（从 `app.py` 拆出） |
 | `sessions.py` | `SessionManager`：薄 façade（委托下面的服务） |
+| `session_services.py` | `build_session_services()`：服务装配的组合根 + `SessionServices` 聚合 |
 | `session_registry.py` | `SessionRegistry`：`session_id` → `Session`（`Agent` + 锁）的进程内缓存 |
 | `workspace_service.py` | `WorkspaceService`：工作区 CRUD、根目录解析、目录浏览 |
 | `title_service.py` | `TitleService`：与会话解耦的标题生成 |

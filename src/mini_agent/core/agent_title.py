@@ -1,4 +1,4 @@
-"""Agent 的标题生成（从 agent.py 拆出的 mixin）。
+"""Agent 的标题生成（从 agent.py 拆出的职责分片）。
 
 ``suggest_title`` 复用当前模型（临时关闭工具）生成标题；``generate_title`` 是
 与会话解耦的纯函数入口，供接口层在锁外用独立模型复用同一套提示词。
@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from .agent_host import AgentHost
 from .errors import MiniAgentError
 from .messages import Context, SystemMessage, UserMessage
 from .model import ChatModel
@@ -74,8 +75,11 @@ def generate_title(model: ChatModel, first_user_text: str, max_chars: int) -> st
     return title
 
 
-class TitleMixin:
+class AgentTitle:
     """会话标题：从首条用户消息生成简短标题（不改历史）。"""
+
+    def __init__(self, host: AgentHost) -> None:
+        self._host = host
 
     def first_user_text(self) -> str | None:
         """返回首条有内容的用户消息文本；没有则返回 ``None``。
@@ -83,7 +87,7 @@ class TitleMixin:
         生成标题只需要这一条消息，单独抽出来便于在“锁外”用独立模型生成标题，
         无需触碰 Agent 的可变历史。
         """
-        for message in self._history:
+        for message in self._host._history:
             if isinstance(message, UserMessage) and message.content.strip():
                 return message.content.strip()
         return None
@@ -95,13 +99,15 @@ class TitleMixin:
         由接口层决定是否落盘或忽略。``max_chars`` 为空时使用配置项
         ``title_max_chars``。
         """
-        limit = max_chars if max_chars is not None else self._config.title_max_chars
+        limit = (
+            max_chars if max_chars is not None else self._host._config.title_max_chars
+        )
         first = self.first_user_text()
         if first is None:
             raise MiniAgentError("没有可用于生成标题的用户消息")
 
         prompt = build_title_prompt(first, limit)
-        response = self._plain_completion(prompt)
+        response = self._host._plain_completion(prompt)
         title = clean_title(response.content, limit)
         if not title:
             raise MiniAgentError("模型没有返回可用的标题")

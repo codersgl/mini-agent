@@ -7,7 +7,7 @@ from contextlib import closing
 from ..core.history import Workspace
 
 
-class WorkspaceMixin:
+class SqliteWorkspacePart:
     """SQLite 适配器：工作区（``WorkspaceStore`` 端口）。"""
 
     def list_workspaces(self) -> list[Workspace]:

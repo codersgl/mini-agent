@@ -9,10 +9,12 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ...core.config import home_dir
+from ...core.tasks import TaskQueue
 from ...tools.background import parse_background_request
 
 logger = logging.getLogger(__name__)
@@ -28,24 +30,30 @@ def default_tasks_dir() -> Path:
 class SessionTaskPort:
     """绑定到一个会话的 task 调度端口：把一次 background 调用登记成后台任务。"""
 
-    def __init__(self, manager: Any, session_id: str) -> None:
-        self._manager = manager
+    def __init__(
+        self,
+        store: TaskQueue,
+        session_id: str,
+        workspace_root_for_session: Callable[[str], Path],
+    ) -> None:
+        self._store = store
         self._session_id = session_id
+        self._workspace_root_for_session = workspace_root_for_session
 
     def schedule(
         self, *, tool_call_id: str, tool_name: str, params: dict[str, Any]
     ) -> str:
-        """校验参数并落库（任务 + 待续跑/待通知项），返回 ``task_id``。"""
+        """校验参数并落库（任务 + task_kind），返回 ``task_id``。"""
         command, timeout = parse_background_request(params)
         task_id = uuid.uuid4().hex
         # 挂起型变体（background_bash_wait）走 resume；普通 background_bash 走通知。
         kind = "resume" if tool_name.endswith("_wait") else "notify"
-        self._manager.store.create_background_task(
+        self._store.create_background_task(
             task_id=task_id,
             session_id=self._session_id,
             tool_call_id=tool_call_id,
             command=command,
-            cwd=str(self._manager.workspace_root_for_session(self._session_id)),
+            cwd=str(self._workspace_root_for_session(self._session_id)),
             timeout=timeout,
             kind=kind,
         )

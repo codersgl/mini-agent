@@ -8,7 +8,7 @@ from typing import Any
 from .sqlite_schema import _TASK_SELECT, _task_row
 
 
-class TaskQueueMixin:
+class SqliteTaskQueuePart:
     """SQLite 适配器：后台任务租约队列（``TaskQueue`` 端口）。"""
 
     def create_background_task(

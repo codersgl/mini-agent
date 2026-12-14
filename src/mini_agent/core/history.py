@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from .messages import Context
-from .tasks import TaskQueue
+from .tasks import TaskQueue, TurnQueue
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,7 @@ class SessionStore(
     SessionMetaStore,
     WorkspaceStore,
     TaskQueue,
+    TurnQueue,
     VersionedHistoryStore,
     Protocol,
 ):
@@ -156,6 +158,9 @@ class InMemoryHistoryStore:
         self._session_workspace: dict[str, str] = {}
         self._tasks: dict[str, dict] = {}
         self._revisions: dict[str, int] = {}
+        self._turns: dict[str, dict] = {}
+        self._turn_seq: dict[str, int] = {}
+        self._turn_state: dict[str, dict] = {}
 
     def load(self, session_id: str) -> list[Context]:
         return list(self._sessions.get(session_id, []))
@@ -346,4 +351,174 @@ class InMemoryHistoryStore:
         task["status"] = "cancelled"
         return True
 
-    # —— 挂起期间待发消息（落库队列的内存实现）——
+    # —— per-session turn mailbox（内存实现，语义与 SQLite 版一致）——
+
+    def enqueue_session_turn(
+        self,
+        session_id: str,
+        kind: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        turn_id: str | None = None,
+    ) -> str:
+        turn_id = turn_id or uuid.uuid4().hex
+        seq = self._turn_seq.get(session_id, 0) + 1
+        self._turn_seq[session_id] = seq
+        self._turns[turn_id] = {
+            "turn_id": turn_id,
+            "session_id": session_id,
+            "seq": seq,
+            "kind": kind,
+            "payload": dict(payload or {}),
+            "state": "queued",
+            "attempts": 0,
+            "base_revision": 0,
+            "available_at": 0.0,
+            "lease_owner": None,
+            "lease_until": 0.0,
+            "last_error": None,
+        }
+        return turn_id
+
+    def get_session_turn(self, turn_id: str) -> dict | None:
+        turn = self._turns.get(turn_id)
+        return dict(turn) if turn is not None else None
+
+    def list_session_turns(
+        self, session_id: str | None = None, state: str | None = None
+    ) -> list[dict]:
+        turns = [
+            dict(turn)
+            for turn in self._turns.values()
+            if (session_id is None or turn["session_id"] == session_id)
+            and (state is None or turn["state"] == state)
+        ]
+        return sorted(turns, key=lambda item: (item["session_id"], item["seq"]))
+
+    def list_session_turn_sessions(self) -> list[str]:
+        return sorted(
+            {t["session_id"] for t in self._turns.values() if t["state"] == "queued"}
+        )
+
+    def get_session_turn_head(self, session_id: str) -> dict | None:
+        queued = [
+            turn
+            for turn in self._turns.values()
+            if turn["session_id"] == session_id and turn["state"] == "queued"
+        ]
+        if not queued:
+            return None
+        return dict(min(queued, key=lambda item: item["seq"]))
+
+    def get_session_state(self, session_id: str) -> dict:
+        state = self._turn_state.get(session_id)
+        if state is None:
+            return {
+                "session_id": session_id,
+                "phase": "idle",
+                "active_turn_id": None,
+                "awaiting_tool_call_id": None,
+                "updated_at": None,
+            }
+        return dict(state)
+
+    def set_session_state(
+        self,
+        session_id: str,
+        phase: str,
+        *,
+        active_turn_id: str | None = None,
+        awaiting_tool_call_id: str | None = None,
+    ) -> None:
+        self._turn_state[session_id] = {
+            "session_id": session_id,
+            "phase": phase,
+            "active_turn_id": active_turn_id,
+            "awaiting_tool_call_id": awaiting_tool_call_id,
+            "updated_at": None,
+        }
+
+    def claim_session_turn(
+        self, turn_id: str, worker_id: str, lease_seconds: float = 30.0
+    ) -> bool:
+        turn = self._turns.get(turn_id)
+        if turn is None or turn["state"] != "queued":
+            return False
+        if turn["available_at"] > time.monotonic():
+            return False
+        turn["state"] = "running"
+        turn["attempts"] = int(turn.get("attempts", 0)) + 1
+        if not turn.get("base_revision"):
+            turn["base_revision"] = self.get_revision(turn["session_id"])
+        turn["lease_owner"] = worker_id
+        turn["lease_until"] = time.monotonic() + lease_seconds
+        return True
+
+    def set_session_turn_state(
+        self,
+        turn_id: str,
+        state: str,
+        *,
+        error: str | None = None,
+        retry_delay_seconds: float | None = None,
+    ) -> None:
+        turn = self._turns.get(turn_id)
+        if turn is None:
+            return
+        turn["state"] = state
+        if error is not None:
+            turn["last_error"] = error
+        if state == "queued" and retry_delay_seconds is not None:
+            turn["available_at"] = time.monotonic() + retry_delay_seconds
+        turn["lease_owner"] = None
+        turn["lease_until"] = 0.0
+
+    def commit_session_turn(
+        self,
+        session_id: str,
+        turn_id: str,
+        history: Sequence[Any],
+        *,
+        expected_revision: int,
+        phase: str,
+        awaiting_tool_call_id: str | None = None,
+    ) -> bool:
+        if self.get_revision(session_id) != expected_revision:
+            return False
+        self._sessions[session_id] = list(history)
+        self._revisions[session_id] = expected_revision + 1
+        turn = self._turns.get(turn_id)
+        if turn is not None:
+            turn["state"] = "done"
+            turn["last_error"] = None
+            turn["lease_owner"] = None
+            turn["lease_until"] = 0.0
+        self.set_session_state(
+            session_id, phase, awaiting_tool_call_id=awaiting_tool_call_id
+        )
+        return True
+
+    def requeue_expired_session_turns(self, max_attempts: int = 5) -> list[str]:
+        now = time.monotonic()
+        changed: list[str] = []
+        for turn in self._turns.values():
+            if turn["state"] != "running" or turn["lease_until"] >= now:
+                continue
+            if int(turn.get("attempts", 0)) >= max_attempts:
+                turn["state"] = "failed"
+                turn["last_error"] = turn.get("last_error") or "租约过期判定失败"
+            else:
+                turn["state"] = "queued"
+                turn["lease_owner"] = None
+                turn["lease_until"] = 0.0
+            changed.append(turn["turn_id"])
+        return changed
+
+    def delete_session_turns(self, session_id: str) -> int:
+        ids = [
+            tid for tid, turn in self._turns.items() if turn["session_id"] == session_id
+        ]
+        for tid in ids:
+            del self._turns[tid]
+        self._turn_state.pop(session_id, None)
+        return len(ids)

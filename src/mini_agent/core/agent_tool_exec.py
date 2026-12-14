@@ -1,8 +1,8 @@
-"""Agent 的工具调用执行（从 agent.py 拆出的 mixin）。
+"""Agent 的工具调用执行（从 agent.py 拆出的职责分片）。
 
 ``_handle_tool_requests`` 的统一调度路径（普通 / notify / resume）、并行工具调用
-与单个工具的执行（含异常转 ToolResponse）。只依赖 ``self._history`` / ``self.tools``
-/ ``self._deferred_port`` 等字段。
+与单个工具的执行（含异常转 ToolResponse）。只依赖 ``self._host`` 的
+``_history`` / ``tools`` / ``_deferred_port`` 等字段。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
+from .agent_host import AgentHost
 from .cancel import Cancelled, CancelToken
 from .events import (
     RunEvent,
@@ -23,8 +24,11 @@ from .messages import ToolRequest, ToolResponse
 INTERRUPTED_TOOL_RESULT = "工具调用被中断，未产生结果。"
 
 
-class ToolExecutionMixin:
+class AgentToolExecution:
     """工具调用执行：串行/并行、挂起型与通知型后台任务的统一处理。"""
+
+    def __init__(self, host: AgentHost) -> None:
+        self._host = host
 
     def _handle_tool_requests(
         self, requests: Sequence[ToolRequest], *, cancel: CancelToken | None = None
@@ -52,7 +56,7 @@ class ToolExecutionMixin:
                 task_mode = self._task_mode(request.tool_name)
                 if task_mode is not None:
                     try:
-                        task_id = self._deferred_port.schedule(
+                        task_id = self._host._deferred_port.schedule(
                             tool_call_id=request.id,
                             tool_name=request.tool_name,
                             params=request.params,
@@ -62,7 +66,7 @@ class ToolExecutionMixin:
                             content=f"Tool '{request.tool_name}' failed: {exc}",
                             tool_call_id=request.id,
                         )
-                        self._history.append(result)
+                        self._host._history.append(result)
                         answered = index + 1
                         yield ToolCallFinished(id=request.id, content=result.content)
                         continue
@@ -83,19 +87,19 @@ class ToolExecutionMixin:
                         tool_name=request.tool_name,
                         params=request.params,
                     )
-                    task_tool = self.tools.get(request.tool_name)
+                    task_tool = self._host.tools.get(request.tool_name)
                     ack = (
                         task_tool.submitted_ack(task_id)
                         if task_tool is not None
                         else f"已提交后台任务 {task_id}。"
                     )
                     result = ToolResponse(content=ack, tool_call_id=request.id)
-                    self._history.append(result)
+                    self._host._history.append(result)
                     answered = index + 1
                     yield ToolCallFinished(id=request.id, content=result.content)
                     continue
                 result = self._execute(request, cancel=cancel)
-                self._history.append(result)
+                self._host._history.append(result)
                 answered = index + 1
                 yield ToolCallFinished(id=request.id, content=result.content)
         finally:
@@ -103,7 +107,7 @@ class ToolExecutionMixin:
                 # 被中断时补齐占位结果，保证 tool_calls 与 tool 消息成对，
                 # 历史仍可被后续请求正常复用。
                 for request in requests[answered:]:
-                    self._history.append(
+                    self._host._history.append(
                         ToolResponse(
                             content=INTERRUPTED_TOOL_RESULT,
                             tool_call_id=request.id,
@@ -117,9 +121,9 @@ class ToolExecutionMixin:
         优先读 ``Tool.task_mode``；同时兼容旧的 deferred / schedules_task 两个
         互斥 ClassVar（老代码仍按它们声明）。
         """
-        if self._deferred_port is None:
+        if self._host._deferred_port is None:
             return None
-        tool = self.tools.get(tool_name)
+        tool = self._host.tools.get(tool_name)
         if tool is None:
             return None
         mode = getattr(tool, "task_mode", None)
@@ -178,13 +182,13 @@ class ToolExecutionMixin:
             for index, (request, result) in enumerate(
                 zip(requests, results, strict=True)
             ):
-                self._history.append(result)
+                self._host._history.append(result)
                 answered = index + 1
                 yield ToolCallFinished(id=request.id, content=result.content)
         finally:
             # 被中断时补齐占位结果，保证 tool_calls 与 tool 消息成对。
             for request in requests[answered:]:
-                self._history.append(
+                self._host._history.append(
                     ToolResponse(
                         content=INTERRUPTED_TOOL_RESULT,
                         tool_call_id=request.id,
@@ -196,7 +200,7 @@ class ToolExecutionMixin:
     ) -> ToolResponse:
         if cancel is not None:
             cancel.raise_if_cancelled()
-        tool = self.tools.get(request.tool_name)
+        tool = self._host.tools.get(request.tool_name)
         if tool is None:
             content = f"Unknown tool: {request.tool_name}"
         else:

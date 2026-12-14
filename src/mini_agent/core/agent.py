@@ -2,30 +2,37 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import Any, Protocol
 
-from .agent_compaction import CompactionMixin, CompactResult
-from .agent_loop import AgentLoopMixin
+from .agent_compaction import AgentCompaction, CompactResult
+from .agent_loop import AgentLoop
+from .agent_model_call import AgentModelCall
 from .agent_title import (
     TITLE_SYSTEM_PROMPT,
-    TitleMixin,
+    AgentTitle,
     build_title_prompt,
     clean_title,
     generate_title,
 )
-from .agent_tool_exec import INTERRUPTED_TOOL_RESULT, ToolExecutionMixin
-from .agent_usage import ContextUsageMixin
+from .agent_tool_exec import INTERRUPTED_TOOL_RESULT, AgentToolExecution
+from .agent_usage import AgentContextUsage
+from .cancel import CancelToken
 from .config import AgentConfig, normalize_reasoning_effort
+from .events import RunEvent
 from .messages import (
+    AssistantMessage,
     Context,
+    ImageAttachment,
     SystemMessage,
+    ToolRequest,
 )
 from .model import (
     ChatModel,
     ReasoningEffortModel,
 )
+from .tokens import ContextUsage
 
 __all__ = [
     "INTERRUPTED_TOOL_RESULT",
@@ -73,13 +80,7 @@ class ToolCatalog(Protocol):
     def schemas(self) -> list[dict[str, Any]]: ...
 
 
-class Agent(
-    ContextUsageMixin,
-    CompactionMixin,
-    TitleMixin,
-    ToolExecutionMixin,
-    AgentLoopMixin,
-):
+class Agent:
     def __init__(
         self,
         model: ChatModel,
@@ -105,6 +106,88 @@ class Agent(
         self._context_usage_snapshot: tuple[int, int] | None = None
         # 工具 schema 的 token 开销是静态的，缓存一次即可，避免每次估算都重算。
         self._tool_schema_tokens_cache: int | None = None
+        # 六个职责分片持有同一个 Agent 宿主引用（组合，不再多重继承）。
+        self._context_usage = AgentContextUsage(self)
+        self._compaction = AgentCompaction(self)
+        self._title = AgentTitle(self)
+        self._tool_execution = AgentToolExecution(self)
+        self._model_call = AgentModelCall(self)
+        self._loop = AgentLoop(self)
+
+    # —— 职责分片的公开入口（委托，不改调用面）——
+
+    def context_usage(self) -> ContextUsage:
+        return self._context_usage.context_usage()
+
+    def compact(self, keep_recent: int | None = None) -> CompactResult:
+        return self._compaction.compact(keep_recent)
+
+    def first_user_text(self) -> str | None:
+        return self._title.first_user_text()
+
+    def suggest_title(self, max_chars: int | None = None) -> str:
+        return self._title.suggest_title(max_chars)
+
+    def run(
+        self,
+        message: str,
+        attachments: Sequence[ImageAttachment] | None = None,
+        cancel: CancelToken | None = None,
+    ) -> AssistantMessage:
+        return self._loop.run(message, attachments, cancel)
+
+    def run_stream(
+        self,
+        message: str,
+        attachments: Sequence[ImageAttachment] | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[RunEvent]:
+        return self._loop.run_stream(message, attachments, cancel)
+
+    def resume(
+        self,
+        tool_call_id: str,
+        content: str,
+        *,
+        streaming: bool = True,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[RunEvent]:
+        return self._loop.resume(
+            tool_call_id, content, streaming=streaming, cancel=cancel
+        )
+
+    def notify(
+        self,
+        content: str,
+        *,
+        streaming: bool = True,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[RunEvent]:
+        return self._loop.notify(content, streaming=streaming, cancel=cancel)
+
+    def has_unanswered_tool_requests(self) -> bool:
+        return self._loop.has_unanswered_tool_requests()
+
+    def _task_mode(self, tool_name: str) -> str | None:
+        return self._tool_execution._task_mode(tool_name)
+
+    def _call_model(self, *, streaming: bool, cancel: CancelToken | None = None) -> Any:
+        return self._model_call._call_model(streaming=streaming, cancel=cancel)
+
+    def _handle_tool_requests(
+        self, requests: Sequence[ToolRequest], *, cancel: CancelToken | None = None
+    ) -> Any:
+        return self._tool_execution._handle_tool_requests(requests, cancel=cancel)
+
+    def _plain_completion(self, prompt: Sequence[Context]) -> AssistantMessage:
+        return self._compaction._plain_completion(prompt)
+
+    def _handle_tool_requests_parallel(
+        self, requests: Sequence[ToolRequest], *, cancel: CancelToken | None = None
+    ) -> Iterator[RunEvent]:
+        return self._tool_execution._handle_tool_requests_parallel(
+            requests, cancel=cancel
+        )
 
     @property
     def history(self) -> list[Context]:
