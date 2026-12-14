@@ -10,6 +10,8 @@ import contextlib
 import json
 import uuid
 from collections.abc import Iterator
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,12 @@ from ...core.messages import ImageAttachment
 from ...storage import SqliteHistoryStore
 from .security import SecurityConfig, SecurityMiddleware
 from .sessions import Session, SessionManager
+
+# 版本号唯一来源是 pyproject.toml；这里读取已安装分发的元数据，避免硬编码漂移。
+try:
+    _APP_VERSION = _pkg_version("mini-agent-toolkit")
+except PackageNotFoundError:  # 源码直接运行且未安装时的兜底
+    _APP_VERSION = "0.0.0+unknown"
 
 
 class _NoCacheStaticFiles(StaticFiles):
@@ -473,7 +481,7 @@ def create_app(
     ``security`` 省略时按默认策略生成一次性 token 并强制鉴权；实例挂在
     ``app.state.security`` 上，便于取得 ``token``（例如打印带 token 的访问地址）。
     """
-    app = FastAPI(title="mini-agent", version="0.1.0")
+    app = FastAPI(title="mini-agent", version=_APP_VERSION)
     if manager is None:
         manager = SessionManager(
             store=SqliteHistoryStore(db_path),
