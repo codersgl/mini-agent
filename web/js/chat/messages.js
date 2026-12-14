@@ -11,10 +11,11 @@ import { escapeHtml, formatDuration } from "../core/utils.js";
 import { followScroll, scrollToBottom } from "../ui/scroll.js";
 import { setChatTitle, titleIsDefault } from "../ui/title.js";
 import { renderMarkdown } from "./markdown.js";
+import { createIncrementalState, renderIncrementalStream } from "./incremental.js";
 import { currentView } from "./views.js";
 
 /* 目标容器：显式传入 > 当前显示的会话容器 > #messages（兜底）。 */
-function resolveTarget(container) {
+export function resolveTarget(container) {
   return container ?? currentView() ?? els.messages;
 }
 
@@ -91,6 +92,7 @@ export function beginAssistant(ctx) {
   // 记录已渲染过的文本与渲染模式：内容/模式未变时跳过重渲染，避免重复解析。
   ctx.renderedAnswerText = null;
   ctx.renderedAnswerFinal = null;
+  ctx.answerInc = null;
   ctx.renderedReasoningText = null;
   ctx.renderedReasoningFinal = null;
   ctx.startedAt = performance.now();
@@ -242,7 +244,21 @@ function renderAnswer(ctx, final = false) {
   }
   ctx.renderedAnswerText = ctx.currentText;
   ctx.renderedAnswerFinal = final;
-  answer.innerHTML = renderMarkdown(ctx.currentText, { streaming: !final });
+
+  if (final) {
+    // 收尾：整段全量渲染（含代码高亮与 KaTeX），并作废增量状态，保证最终结果正确。
+    ctx.answerInc = null;
+    answer.innerHTML = renderMarkdown(ctx.currentText, { streaming: false });
+    return;
+  }
+
+  // 流式过程：只重建发生变化的尾部块，稳定块保持不动，避免整段 DOM 重建 + 重排。
+  if (!ctx.answerInc) {
+    // 首次渲染时清掉 “思考中” 占位符，并建立增量状态。
+    answer.replaceChildren();
+    ctx.answerInc = createIncrementalState();
+  }
+  renderIncrementalStream(answer, ctx.currentText, ctx.answerInc);
 }
 
 function scheduleReasoningRender(ctx) {

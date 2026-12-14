@@ -14,18 +14,28 @@ const INLINE_MATH_RE =
 let _streamingRender = false;
 
 export function renderMarkdown(text, { streaming = false } = {}) {
+  return _withStreaming(streaming, () => _renderBlocks(text).join(""));
+}
+
+/* 与 renderMarkdown 完全相同，但返回「顶层块 HTML」数组（每项为一个顶层块）。
+ * 供流式增量渲染做前缀 diff：稳定块只需追加一次，仅重建变化的尾部块。 */
+export function renderMarkdownBlocks(text, { streaming = false } = {}) {
+  return _withStreaming(streaming, () => _renderBlocks(text));
+}
+
+function _withStreaming(streaming, fn) {
   const previous = _streamingRender;
   _streamingRender = streaming;
   try {
-    return _renderMarkdown(text);
+    return fn();
   } finally {
     _streamingRender = previous;
   }
 }
 
-function _renderMarkdown(text) {
+function _renderBlocks(text) {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
-  let html = "";
+  const blocks = [];
   let index = 0;
 
   while (index < lines.length) {
@@ -44,7 +54,7 @@ function _renderMarkdown(text) {
       if (index < lines.length) {
         index += 1;
       }
-      html += renderCodeBlock(code.join("\n"), language);
+      blocks.push(renderCodeBlock(code.join("\n"), language));
       continue;
     }
 
@@ -55,7 +65,7 @@ function _renderMarkdown(text) {
 
     const mathBlock = matchMathBlock(lines, index);
     if (mathBlock) {
-      html += renderMathBlock(mathBlock.content);
+      blocks.push(renderMathBlock(mathBlock.content));
       index = mathBlock.next;
       continue;
     }
@@ -63,13 +73,13 @@ function _renderMarkdown(text) {
     const heading = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
     if (heading) {
       const level = heading[1].length;
-      html += `<h${level}>${renderInlineBlock(heading[2])}</h${level}>`;
+      blocks.push(`<h${level}>${renderInlineBlock(heading[2])}</h${level}>`);
       index += 1;
       continue;
     }
 
     if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
-      html += "<hr>";
+      blocks.push("<hr>");
       index += 1;
       continue;
     }
@@ -80,20 +90,22 @@ function _renderMarkdown(text) {
         quote.push(lines[index].replace(/^\s*>\s?/, ""));
         index += 1;
       }
-      html += `<blockquote>${_renderMarkdown(quote.join("\n"))}</blockquote>`;
+      blocks.push(
+        `<blockquote>${_renderBlocks(quote.join("\n")).join("")}</blockquote>`,
+      );
       continue;
     }
 
     if (isTableStart(lines, index)) {
       const table = consumeTable(lines, index);
-      html += table.html;
+      blocks.push(table.html);
       index = table.next;
       continue;
     }
 
     if (LIST_ITEM_RE.test(line)) {
       const list = consumeList(lines, index);
-      html += renderList(list.lines);
+      blocks.push(renderList(list.lines));
       index = list.next;
       continue;
     }
@@ -106,10 +118,10 @@ function _renderMarkdown(text) {
       paragraph.push(lines[index]);
       index += 1;
     }
-    html += renderTextBlock(paragraph.join("\n"));
+    blocks.push(renderTextBlock(paragraph.join("\n")));
   }
 
-  return html;
+  return blocks;
 }
 
 function isFenceClose(line, marker) {

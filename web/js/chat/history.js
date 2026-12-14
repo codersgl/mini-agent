@@ -8,6 +8,7 @@ import {
   appendToolCard,
   appendUserMessage,
   clearMessages,
+  resolveTarget,
   showWelcome,
 } from "./messages.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
@@ -30,16 +31,20 @@ export function renderHistory(messages, container) {
     }
   }
 
+  // 先把所有消息构建到离屏 DocumentFragment，最后一次性挂载：
+  // 避免逐条向已挂载的容器 append 造成 N 次同步重排（打开长会话卡顿的主因之一）。
+  const fragment = document.createDocumentFragment();
+
   for (const message of messages) {
     if (message.type === "summary") {
-      appendContextMarker(undefined, container);
+      appendContextMarker(undefined, fragment);
       continue;
     }
 
     if (message.type === "user") {
       appendUserMessage(
         message.content || "",
-        container,
+        fragment,
         fromServerList(message.attachments),
       );
       continue;
@@ -50,7 +55,7 @@ export function renderHistory(messages, container) {
         appendAssistantStatic(
           message.content || "",
           message.reasoning_content || "",
-          container,
+          fragment,
         );
       }
       for (const call of message.tool_calls || []) {
@@ -61,10 +66,11 @@ export function renderHistory(messages, container) {
         } else {
           settleToolCard(card, "未完成");
         }
-        appendToolCard(card, container);
+        appendToolCard(card, fragment);
       }
     }
   }
 
+  resolveTarget(container).append(fragment);
   scrollToBottom();
 }
