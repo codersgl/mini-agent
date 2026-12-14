@@ -453,6 +453,29 @@ function handleEvent(event, ctx) {
       break;
     }
 
+    case "queued": {
+      // 上一轮还挂在 background_bash_wait：这条消息已进服务端队列，
+      // 续跑完成后会自动送出（继续轮询 pending_continuation）。
+      stopThinking(ctx);
+      finalizeReasoning(ctx);
+      if (ctx.current) {
+        flushAnswerRender(ctx);
+        ctx.current.classList.remove("is-streaming");
+      }
+      ctx.current = null;
+      ctx.currentText = "";
+      ctx.reasoningText = "";
+      appendAssistantNotice(
+        `消息已排队（第 ${event.queue_position} 位），等后台任务完成后自动发送。`,
+        ctx.view,
+      );
+      if (state.sessionId === ctx.sessionId) {
+        announce("消息已排队，等后台任务完成后自动发送");
+      }
+      pollTaskContinuation(ctx.sessionId);
+      break;
+    }
+
     case "task_submitted": {
       // 后台任务已提交（立即回执）；轮询到完成后重新加载该会话的消息。
       pollTaskContinuation(ctx.sessionId);

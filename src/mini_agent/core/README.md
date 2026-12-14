@@ -89,7 +89,9 @@
   `Agent.resume(tool_call_id, content)` 用同 `tool_call_id` 补 `ToolResponse`，
   从 `_unanswered_tool_requests()` 找到尚未应答的调用后继续主循环。
   `Agent.has_unanswered_tool_requests()` 为真时 `run` / `run_stream` 拒绝开新回合
-  （抛 `MiniAgentError`），避免把 `UserMessage` 插到未应答的 `tool_calls` 之后。
+  （抛 `MiniAgentError`），避免把 `UserMessage` 插到未应答的 `tool_calls` 之后；
+  Web 层在挂起期间收到的新用户消息会排队（`SessionManager.queue_message`），续跑完成后
+  由 `_drain_queued_messages` 自动逐条送出。
 - `NotificationMessage` 的 `ContextType` 为 `"notification"`；`_split_turns` 把它当轮次
   边界，`_render_transcript` 记为 `[系统通知]`，`first_user_text()` 只认 `UserMessage`
   不受影响；provider 适配器（`providers/openai.py`）把它映射成带 `[系统通知]` 前缀的

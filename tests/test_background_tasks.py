@@ -407,10 +407,20 @@ def test_worker_applies_shell_environment_policy(tmp_path: Path, monkeypatch) ->
     assert "leak-me" not in (task["output_preview"] or "")
 
 
-def test_web_rejects_message_while_background_bash_wait_suspended(
+def _sse_events(body: str) -> list[dict]:
+    import json
+
+    return [
+        json.loads(line[6:])
+        for line in body.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def test_web_queues_message_while_background_bash_wait_suspended(
     tmp_path: Path,
 ) -> None:
-    """挂起型回合未续跑时，同会话新消息必须 409，且不能污染历史。"""
+    """挂起型回合未续跑时，同会话新消息进队列，续跑完成后自动送出。"""
     TestClient = pytest.importorskip("fastapi.testclient").TestClient
 
     from mini_agent.interfaces.web import SecurityConfig, create_app
@@ -429,7 +439,9 @@ def test_web_rejects_message_while_background_bash_wait_suspended(
             ],
         ),
         AssistantMessage(content="续跑完成"),
-        AssistantMessage(content="下一轮回答"),
+        AssistantMessage(content="排队回答一"),
+        AssistantMessage(content="排队回答二"),
+        AssistantMessage(content="后续回答"),
     )
 
     def factory(**kwargs):
@@ -451,15 +463,18 @@ def test_web_rejects_message_while_background_bash_wait_suspended(
     assert first.json()["suspended"] is True
     before = len(store.load("s1"))
 
-    blocked = client.post("/sessions/s1/messages", json={"message": "又一条"})
-    assert blocked.status_code == 409
-    assert "等待" in blocked.json()["detail"]
+    queued = client.post("/sessions/s1/messages", json={"message": "又一条"})
+    assert queued.status_code == 200
+    assert queued.json()["queued"] is True
+    assert queued.json()["queue_position"] == 1
     assert len(store.load("s1")) == before
 
-    blocked_stream = client.post(
-        "/sessions/s1/messages/stream", json={"message": "又一条"}
+    queued_stream = client.post(
+        "/sessions/s1/messages/stream", json={"message": "又一条 stream"}
     )
-    assert blocked_stream.status_code == 409
+    assert queued_stream.status_code == 200
+    events = _sse_events(queued_stream.text)
+    assert events == [{"type": "queued", "queue_position": 2}]
     assert len(store.load("s1")) == before
 
     worker = BackgroundTaskWorker(
@@ -468,10 +483,14 @@ def test_web_rejects_message_while_background_bash_wait_suspended(
     assert worker.run_once() is True
     assert manager.process_task_continuations() == 1
     assert not manager.get("s1").agent.has_unanswered_tool_requests()
+    history = store.load("s1")
+    assert history[-1].content == "排队回答二"
+    user_texts = [m.content for m in history if m.type == "user"]
+    assert user_texts[-2:] == ["又一条", "又一条 stream"]
 
     after = client.post("/sessions/s1/messages", json={"message": "继续"})
     assert after.status_code == 200
-    assert after.json()["content"] == "下一轮回答"
+    assert after.json()["content"] == "后续回答"
 
 
 def test_web_task_endpoints_require_token(tmp_path: Path) -> None:

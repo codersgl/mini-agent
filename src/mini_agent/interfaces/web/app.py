@@ -187,6 +187,9 @@ class ChatResponse(BaseModel):
     title: str | None = None
     suspended: bool = False
     task_id: str | None = None
+    # 挂起型回合期间收到的消息会排队，等续跑完成后自动送出。
+    queued: bool = False
+    queue_position: int | None = None
 
 
 class CompactResponse(BaseModel):
@@ -238,21 +241,24 @@ def _messages(session: Session) -> list[dict[str, Any]]:
     return [message.to_dict() for message in session.agent.history]
 
 
-_SUSPENDED_TURN_DETAIL = (
-    "该会话正在等待后台任务（background_bash_wait）完成后自动续跑，"
-    "请等续跑完成后再发送消息。"
-)
+def _queued_sse(queue_position: int) -> Iterator[str]:
+    """挂起期间把消息排队的 SSE 回执（该请求不开始新回合）。"""
+    yield _sse({"type": "queued", "queue_position": queue_position})
 
 
-def _reject_if_suspended(session: Session) -> None:
-    """挂起型回合尚未续跑时拒绝新消息。
+def _enqueue_while_suspended(
+    manager: SessionManager,
+    session_id: str,
+    message: str,
+    attachments: list[ImageAttachment],
+) -> int:
+    """挂起型回合尚未续跑时：把新消息排队，等续跑完成后自动送出。
 
-    挂起时最后一个 assistant 消息的 tool_call 还没有 ToolResponse；此时若直接
-    追加 UserMessage，消息序列会变成 assistant(tool_calls) → user，provider 会以
-    400 拒绝整个请求（SSE 随之断开，前端只看到“网络错误”）。
+    不能直接把它 append 成 UserMessage：挂起时最后一个 assistant 消息的
+    tool_call 还没有 ToolResponse，历史会变成 assistant(tool_calls) → user，
+    provider 会以 400 拒绝整个请求（SSE 断开，前端只看到“网络错误”）。
     """
-    if session.agent.has_unanswered_tool_requests():
-        raise HTTPException(status_code=409, detail=_SUSPENDED_TURN_DETAIL)
+    return manager.queue_message(session_id, message, attachments)
 
 
 def _available_provider_infos(manager: SessionManager) -> list[ProviderInfo]:
@@ -429,7 +435,17 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
     session = manager.get(session_id)
     attachments = _parse_attachments(body.images)
     with session.lock:
-        _reject_if_suspended(session)
+        if session.agent.has_unanswered_tool_requests():
+            position = _enqueue_while_suspended(
+                manager, session_id, body.message, attachments
+            )
+            return ChatResponse(
+                content="",
+                messages=_messages(session),
+                usage=ContextInfo(**session.agent.context_usage().to_dict()),
+                queued=True,
+                queue_position=position,
+            )
         suspended_task: TaskSuspended | None = None
         reply = None
         try:
@@ -687,8 +703,16 @@ def stream_message(
     回合结束后追加一个 ``title`` 事件（会话标题）。"""
     manager = _manager(request)
     session = manager.get(session_id)
-    _reject_if_suspended(session)
     attachments = _parse_attachments(body.images)
+    if session.agent.has_unanswered_tool_requests():
+        position = _enqueue_while_suspended(
+            manager, session_id, body.message, attachments
+        )
+        return StreamingResponse(
+            _queued_sse(position),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
     return StreamingResponse(
         _stream_sse(session_id, session, manager, body.message, attachments),
         media_type="text/event-stream",
@@ -724,9 +748,11 @@ def list_session_tasks(session_id: str, request: Request) -> list[dict[str, Any]
 
 @router.get("/sessions/{session_id}/status")
 def get_session_status(session_id: str, request: Request) -> dict[str, Any]:
-    """前端轮询用：该会话是否有挂起的后台任务回合。"""
+    """前端轮询用：该会话是否有挂起的后台任务回合（及排队消息数）。"""
+    manager = _manager(request)
     return {
-        "pending_continuation": _manager(request).has_pending_continuation(session_id)
+        "pending_continuation": manager.has_pending_continuation(session_id),
+        "queued_messages": manager.queued_message_count(session_id),
     }
 
 

@@ -101,6 +101,7 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
 | `task_submitted` | `task_id`、`tool_call_id`、`tool_name`、`params` | 已提交后台任务，立即回执；前端开始轮询 `/sessions/{id}/status` |
+| `queued` | `queue_position` | 挂起期间的消息已排队，等续跑完成后自动发送 |
 | `task_suspended` | `task_id`、`tool_call_id`、`tool_name`、`params` | 挂起型工具调用：本回合挂起，完成后自动续跑 |
 | `done` | `message`、`usage`、`title_pending` | 本轮结束，`usage` 为上下文用量（优先真实 token 数）；`title_pending` 为真表示首回合结束后会**在后台生成标题**，客户端可稍后轮询 `GET /sessions/{id}` 取回 |
 | `error` | `detail` | 开始推送后出错 |
@@ -169,10 +170,11 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 - `background_bash_wait` 为挂起型变体：`task_suspended` 事件后本回合结束；前端
   `pollTaskContinuation` 轮询 `GET /sessions/{id}/status` 的 `pending_continuation`，
   变为 false 后 `openSession` 重载。`task_submitted` 同样触发该轮询。
-- **挂起期间同会话不接受新的用户消息**：`POST /sessions/{id}/messages` 与
-  `.../messages/stream` 在会话有未应答的 tool_call 时返回 409（`pending_continuation`
-  之后由续跑自动继续）。否则 `UserMessage` 会直接追加到未应答的
-  `AssistantMessage.tool_calls` 之后，形成非法消息序列、被 provider 400 拒绝。
+- **挂起期间同会话的新消息排队**：会话有未应答的 tool_call 时，`POST /sessions/{id}/messages`
+  返回 `queued=true` / `queue_position`，`.../messages/stream` 下发一条 `queued` 事件；
+  不直接追加 `UserMessage`（否则会插到未应答的 `AssistantMessage.tool_calls` 之后，形成
+  非法消息序列、被 provider 400 拒绝）。续跑完成后 `process_task_continuations` 会把该会话
+  队列里的消息按到达顺序自动送入（`SessionManager.queue_message` / `_drain_queued_messages`）。
 - 全量输出落 `~/.mini-agent/tasks/<task_id>.log`，`output_preview` 截断后进上下文。
   工作目录=会话工作区 root，权限、钩子、`shell_environment_policy` 与 `bash` 一致。
 - 非流式 `POST /messages` 响应含 `suspended` / `task_id`；SSE 增 `task_submitted` /

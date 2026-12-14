@@ -20,6 +20,7 @@ from ...core.agent import Agent, generate_title
 from ...core.config import Settings
 from ...core.errors import ConfigError, MiniAgentError
 from ...core.history import HistoryStore, SessionSummary, Workspace
+from ...core.messages import ImageAttachment
 from ...core.model import ChatModel
 from ...providers import OpenAICompatibleModel
 from ...tools import ToolRegistry
@@ -45,6 +46,14 @@ class DirectoryEntry:
 
     name: str
     path: str
+
+
+@dataclass
+class QueuedMessage:
+    """挂起型回合期间接收、待续跑后自动送入的用户消息。"""
+
+    message: str
+    attachments: list[ImageAttachment] = field(default_factory=list)
 
 
 @dataclass
@@ -81,6 +90,8 @@ class SessionManager:
         self._model_builder = model_builder
         self._sessions: dict[str, Session] = {}
         self._guard = threading.Lock()
+        # 挂起回合期间收到的用户消息：按会话排队，续跑完成后自动逐条送出。
+        self._queued_messages: dict[str, list[QueuedMessage]] = {}
         self._default_root = Path(default_workspace_root or Path.cwd())
         self._allowed_roots = [Path(p) for p in (allowed_workspace_roots or [])]
         # 标题生成与具体会话解耦：只需要「首条用户消息 + 一个模型」。
@@ -128,6 +139,63 @@ class SessionManager:
         """该会话是否有挂起的后台任务回合（等待完成 / 正在续跑）。"""
         return self._store.has_pending_continuation(session_id)
 
+    # —— 挂起回合期间的用户消息排队 ——
+
+    def queue_message(
+        self,
+        session_id: str,
+        message: str,
+        attachments: Sequence[ImageAttachment] = (),
+    ) -> int:
+        """把挂起期间收到的用户消息排队（按到达顺序），返回 1 起的排位。"""
+        with self._guard:
+            queue = self._queued_messages.setdefault(session_id, [])
+            queue.append(
+                QueuedMessage(message=message, attachments=list(attachments))
+            )
+            return len(queue)
+
+    def queued_message_count(self, session_id: str) -> int:
+        with self._guard:
+            return len(self._queued_messages.get(session_id, ()))
+
+    def _drain_queued_messages(self, session_id: str) -> int:
+        """续跑完成后，把该会话排队的用户消息逐条当作新回合跑掉。
+
+        若其中某条又触发了挂起型工具调用，就把它之后的继续留在队列里，
+        等下一次续跑完成后再送。
+        """
+        handled = 0
+        session = self.get(session_id)
+        while True:
+            with self._guard:
+                queue = self._queued_messages.get(session_id) or []
+                if not queue:
+                    break
+                item = queue[0]
+                if session.agent.has_unanswered_tool_requests():
+                    break  # 上一轮又挂起了，等下一次续跑
+                queue.pop(0)
+            with session.lock:
+                try:
+                    for _ in session.agent.run_stream(
+                        item.message, attachments=item.attachments
+                    ):
+                        pass
+                    self.save(session_id, session.agent)
+                    handled += 1
+                except Exception:
+                    logger.exception("排队消息续跑失败：session=%s", session_id)
+                    with self._guard:
+                        self._queued_messages.setdefault(session_id, []).insert(0, item)
+                    break
+                if session.agent.has_unanswered_tool_requests():
+                    break
+            with self._guard:
+                if not self._queued_messages.get(session_id):
+                    break
+        return handled
+
     def process_task_continuations(self, limit: int | None = None) -> int:
         """把「任务已终态、等待续跑」的续跑项依次跑掉；返回处理条数。
 
@@ -157,6 +225,8 @@ class SessionManager:
                     self.save(item["session_id"], session.agent)
                 self._store.set_task_continuation_state(task_id, "continued")
                 processed += 1
+                # 续跑完成：把挂起期间排队的用户消息接着送出去。
+                self._drain_queued_messages(item["session_id"])
             except Exception:
                 logger.exception("后台任务续跑失败：task=%s", task_id)
                 self._store.set_task_continuation_state(task_id, "pending")

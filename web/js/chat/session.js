@@ -143,9 +143,9 @@ export async function newChat() {
  * 切回可直接看到最新内容。查看正在生成的会话时输入框可用（可排队）；查看其它
  * 会话时可直接发送，开启一条新的并行生成（跨会话并行）。
  */
-export async function openSession(sessionId) {
+export async function openSession(sessionId, { force = false } = {}) {
   closeSettings();
-  if (!sessionId || sessionId === state.sessionId) {
+  if (!sessionId || (sessionId === state.sessionId && !force)) {
     return;
   }
   closeSidebar();
@@ -396,7 +396,8 @@ export function pollTaskContinuation(
       if (data && !data.pending_continuation) {
         taskPolls.delete(sessionId);
         if (sessionId === state.sessionId) {
-          await openSession(sessionId);
+          // 当前会话也要重新拉历史（openSession 的常规入口会因同会话而 return）。
+          await openSession(sessionId, { force: true });
         }
         scheduleRefreshSessionList();
         return;
