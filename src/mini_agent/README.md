@@ -14,10 +14,10 @@
   不 import 第三方包、不做 I/O。
 - `providers/`：模型端口实现，唯一 import `openai` 的地方。
 - `storage/`：`core` 各存储端口（`HistoryStore` / `SessionMetaStore` / `WorkspaceStore` /
-  `TaskQueue` / `ContinuationStore` / `PendingMessageStore` / `VersionedHistoryStore`）的 SQLite 实现。
+  `TaskQueue` / `TurnQueue` / `VersionedHistoryStore`）的 SQLite 实现。
   按端口拆成 `sqlite_*.py` 的 mixin（`sqlite_history` / `sqlite_session_meta` /
-  `sqlite_workspace` / `sqlite_tasks` / `sqlite_continuations` / `sqlite_pending` /
-  `sqlite_turns`），`sqlite.py` 只留连接/建表并组合成 `SqliteHistoryStore`。
+  `sqlite_workspace` / `sqlite_tasks` / `sqlite_turns`），`sqlite.py` 只留连接/建表并组合成
+  `SqliteHistoryStore`。
 - `tools/`：`Tool` 协议、注册表与内置工具。
 - `bootstrap.py`：组合根，把配置、模型、工具装配成 `Agent`。
 - `interfaces/`：CLI / Web / worker 等入口，只做 I/O 与协议适配。
@@ -45,7 +45,7 @@
 
 - `tools/background.py` 的 `background_bash`（`task_mode="notify"`）经接口层注入的
   `core.agent.DeferredTaskPort.schedule(...)` 落库为 `background_tasks` 的 queued 任务
-  与 `task_continuations` 的 pending 项，并立即 yield `TaskSubmitted` + 回执
+  （`task_kind` 记 notify / resume），并立即 yield `TaskSubmitted` + 回执
   `ToolResponse`，原回合照常结束（提交即回执）。
 - 独立进程 `mini-agent-worker`（`interfaces/worker.py` 的 `BackgroundTaskWorker`）从
   SQLite 租约队列领取：`claim_background_task`（`attempt+1`、`worker_id`、`lease_until`）、
@@ -53,16 +53,16 @@
   执行 cwd 为会话所属工作区 root，与 `bash` 共用 `pre_bash` / `post_bash` 钩子与
   `shell_environment_policy`；全量输出落 `~/.mini-agent/tasks/<task_id>.log`，
   只有截断的 `output_preview` 会进上下文。
-- 任务终态后，web 进程的续跑线程（`interfaces/web/tasks.py` 的 `start_continuation_loop`、
-  `SessionManager.process_task_continuations`）经 `SessionRegistry.locked(session_id)` 拿锁：
+- 任务终态后，`interfaces/web/turn_scheduler.py` 的 `TurnScheduler` 把终态
+  `background_tasks` 物化成 `session_turns` 的 notify / resume turn（`materialize_finished_tasks`），
+  再按 `session_state.phase` 做 eligibility 调度，经 `SessionRegistry.locked(session_id)` 拿锁：
   `kind=notify` 追加 `NotificationMessage` 并 `Agent.notify(text)` 起新回合；
-  `kind=resume`（挂起型变体
-  `background_bash_wait`）用同一 `tool_call_id` 的 `ToolResponse` 调 `Agent.resume(...)`。
-  启动时 `reset_resumed_continuations` 做对账。
+  `kind=resume`（挂起型变体 `background_bash_wait`）用同一 `tool_call_id` 的
+  `ToolResponse` 调 `Agent.resume(...)`。`start_continuation_loop` 只轮询 `TurnScheduler.run_once()`。
 - 不变量：每 session 一把 `session.lock`（经 `SessionManager.locked(session_id)` 取，
   不直接摸裸锁）；`manager.save` 是整份 history 覆盖写并带 revision 做乐观并发 CAS
-  （不匹配 → `StaleSessionError`）、只在回合边界落盘；挂起期间待发消息落
-  `pending_messages` 表（重启不丢）；会话缓存进程内、uvicorn 单 worker，所以续跑只能
+  （不匹配 → `StaleSessionError`）、只在回合边界落盘；挂起期间待发消息是
+  `session_turns` 的 `user` turn（重启不丢）；会话缓存进程内、uvicorn 单 worker，所以续跑只能
   在 web 进程；`core` 不做 I/O，调度只走端口；读接口走快照不加锁；at-least-once
   （可重跑，任务需幂等）。
 - 设计取舍：本地 worker 进程 + SQLite 租约队列（不引入 Redis / Celery）；通知型为主、
@@ -80,8 +80,8 @@
 
 在 `storage/` 下实现 `core.history` 的窄端口：`HistoryStore` 的 `load` / `save`
 （覆盖语义）是最小核心端口；按需实现 `SessionMetaStore`、`WorkspaceStore`、
-`core.tasks` 的 `TaskQueue` / `ContinuationStore` / `PendingMessageStore` 与
-`VersionedHistoryStore`（`get_revision` / `save_if_revision`，乐观并发 CAS）。
+`core.tasks` 的 `TaskQueue` / `TurnQueue` 与 `VersionedHistoryStore`
+（`get_revision` / `save_if_revision`，乐观并发 CAS）。
 契约测试见 `tests/test_store_ports.py`。
 
 ### 新增工具

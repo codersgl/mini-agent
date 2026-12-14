@@ -1,8 +1,8 @@
 """SQLite 版 HistoryStore 适配器。
 
 实现按端口拆成同一包里的若干 mixin（``sqlite_history`` / ``sqlite_session_meta`` /
-``sqlite_workspace`` / ``sqlite_tasks`` / ``sqlite_continuations`` / ``sqlite_pending``
-/ ``sqlite_turns``），本模块只负责连接与建表，并组合成 ``SqliteHistoryStore``。
+``sqlite_workspace`` / ``sqlite_tasks`` / ``sqlite_turns``），本模块只负责连接与建表，
+并组合成 ``SqliteHistoryStore``。
 每次读写使用短连接，避免跨线程共享 ``sqlite3.Connection``。
 """
 
@@ -12,9 +12,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .sqlite_continuations import ContinuationMixin
 from .sqlite_history import HistoryStoreMixin
-from .sqlite_pending import PendingMessageMixin
 from .sqlite_schema import _SCHEMA
 from .sqlite_session_meta import SessionMetaMixin
 from .sqlite_tasks import TaskQueueMixin
@@ -27,8 +25,6 @@ class SqliteHistoryStore(
     SessionMetaMixin,
     WorkspaceMixin,
     TaskQueueMixin,
-    ContinuationMixin,
-    PendingMessageMixin,
     TurnQueueMixin,
 ):
     """把会话历史、元数据、工作区与后台任务持久化到 SQLite 文件。"""
@@ -64,12 +60,12 @@ class SqliteHistoryStore(
                 "ALTER TABLE session_history "
                 "ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
             )
-        # 旧库的 task_continuations 没有 kind 列（notify=通知式, resume=挂起式）
-        cont_columns = {
-            row[1] for row in conn.execute("PRAGMA table_info(task_continuations)")
+        # 旧库的 background_tasks 没有 task_kind 列（notify=通知式, resume=挂起式）。
+        task_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(background_tasks)")
         }
-        if cont_columns and "kind" not in cont_columns:
+        if task_columns and "task_kind" not in task_columns:
             conn.execute(
-                "ALTER TABLE task_continuations "
-                "ADD COLUMN kind TEXT NOT NULL DEFAULT 'notify'"
+                "ALTER TABLE background_tasks "
+                "ADD COLUMN task_kind TEXT NOT NULL DEFAULT 'notify'"
             )

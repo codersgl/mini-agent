@@ -204,7 +204,7 @@ def test_storage_task_queue_lifecycle(tmp_path: Path) -> None:
     )
     task = store.get_background_task("t1")
     assert task is not None and task["status"] == "queued"
-    assert store.has_pending_continuation("s1")
+    assert task["task_kind"] == "notify"
 
     claimed = store.claim_background_task("w1", lease_seconds=30)
     assert claimed is not None and claimed["task_id"] == "t1"
@@ -213,11 +213,8 @@ def test_storage_task_queue_lifecycle(tmp_path: Path) -> None:
     store.finish_background_task(
         "t1", status="succeeded", exit_code=0, output_preview="hi"
     )
-    ready = store.list_ready_continuations()
-    assert [item["task_id"] for item in ready] == ["t1"]
-    assert ready[0]["kind"] == "notify"
-    assert store.claim_task_continuation("t1") is True
-    assert store.claim_task_continuation("t1") is False  # CAS 只能抢到一次
+    assert store.get_background_task("t1")["status"] == "succeeded"
+    assert store.list_session_turns() == []  # turn 由 TurnScheduler 物化
 
 
 def test_worker_runs_queued_task(tmp_path: Path) -> None:
@@ -295,7 +292,7 @@ def test_manager_processes_ready_continuation(tmp_path: Path) -> None:
     )
     assert worker.run_once() is True
 
-    assert manager.process_task_continuations() == 1
+    assert manager.turn_scheduler.run_once() == 1
     history = store.load("s1")
     assert any(isinstance(m, NotificationMessage) for m in history)
     assert history[-1].content == "通知后继续处理"
@@ -347,7 +344,7 @@ def test_web_background_task_notify_end_to_end(tmp_path: Path) -> None:
         store, tasks_dir=tmp_path / "tasks", lease_seconds=30, poll_interval=0.01
     )
     assert worker.run_once() is True
-    assert manager.process_task_continuations() == 1
+    assert manager.turn_scheduler.run_once() == 1
 
     history = store.load("s1")
     assert any(isinstance(m, NotificationMessage) for m in history)
@@ -480,8 +477,10 @@ def test_web_queues_message_while_background_bash_wait_suspended(
         store, tasks_dir=tmp_path / "tasks", lease_seconds=30, poll_interval=0.01
     )
     assert worker.run_once() is True
-    assert manager.process_task_continuations() == 1
+    assert manager.turn_scheduler.run_once() == 1  # resume turn
     assert not manager.get("s1").agent.has_unanswered_tool_requests()
+    assert manager.turn_scheduler.run_once() == 1  # queued user turn 1
+    assert manager.turn_scheduler.run_once() == 1  # queued user turn 2
     history = store.load("s1")
     assert history[-1].content == "排队回答二"
     user_texts = [m.content for m in history if m.type == "user"]
@@ -515,8 +514,8 @@ def test_web_task_endpoints_require_token(tmp_path: Path) -> None:
     assert client.get("/tasks/nope").status_code == 404
 
 
-def test_process_task_continuations_can_scope_to_session(tmp_path: Path) -> None:
-    """process_task_continuations(session_id=...) 只处理指定会话的续跑项。"""
+def test_turn_scheduler_run_once_can_scope_to_session(tmp_path: Path) -> None:
+    """turn_scheduler.run_once(session_id=...) 只处理指定会话的 turn。"""
     store = SqliteHistoryStore(tmp_path / "sessions.db")
     store.save("s1", [])
     store.save("s2", [])
@@ -541,15 +540,10 @@ def test_process_task_continuations_can_scope_to_session(tmp_path: Path) -> None
         )
 
     manager = SessionManager(store=store, factory=factory)
-    assert manager.process_task_continuations(session_id="s1") == 1
+    assert manager.turn_scheduler.run_once(session_id="s1") == 1
 
-    states = {
-        row["task_id"]: row["state"]
-        for row in store.list_task_continuations(session_id="s1")
-    }
-    assert states == {"t1": "continued"}
-    s2_state = store.list_task_continuations(session_id="s2")[0]["state"]
-    assert s2_state == "pending"
+    assert store.list_session_turns("s1")[0]["state"] == "done"
+    assert store.list_session_turns("s2")[0]["state"] == "queued"
 
 
 def test_web_continue_endpoint_is_scoped_to_path_session(tmp_path: Path) -> None:
@@ -589,7 +583,6 @@ def test_web_continue_endpoint_is_scoped_to_path_session(tmp_path: Path) -> None
     response = client.post("/sessions/s1/tasks/continue")
     assert response.status_code == 200
     assert response.json() == {"processed": 1}
-    assert store.list_task_continuations(session_id="s1")[0]["state"] == "migrated"
     assert store.list_session_turns("s1")[0]["state"] == "done"
     assert store.list_session_turns("s2")[0]["state"] == "queued"
 
@@ -619,7 +612,7 @@ def test_delete_workspace_clears_queued_messages(tmp_path: Path) -> None:
 
 
 def test_queued_messages_survive_new_manager(tmp_path: Path) -> None:
-    """待发消息落库（pending_messages 表）：换一个 SessionManager/进程仍在。"""
+    """待发消息落库（session_turns 的 user turn）：换一个 SessionManager/进程仍在。"""
     store = SqliteHistoryStore(tmp_path / "sessions.db")
     store.save("s1", [])
     manager = SessionManager(store=store)
@@ -628,9 +621,9 @@ def test_queued_messages_survive_new_manager(tmp_path: Path) -> None:
 
     reopened = SessionManager(store=SqliteHistoryStore(tmp_path / "sessions.db"))
     assert reopened.queued_message_count("s1") == 1
-    assert [row["message"] for row in reopened.store.list_pending_messages("s1")] == [
-        "hello"
-    ]
+    assert [
+        row["payload"]["message"] for row in reopened.store.list_session_turns("s1")
+    ] == ["hello"]
 
 
 def test_task_tools_expose_unified_task_mode() -> None:
@@ -681,7 +674,7 @@ def test_agent_accepts_task_mode_only_tool() -> None:
     assert agent._task_mode("mode_only") == "notify"
 
 
-def test_process_task_continuations_defers_notify_while_turn_suspended(
+def test_turn_scheduler_defers_notify_while_turn_suspended(
     tmp_path: Path,
 ) -> None:
     """同会话还有未应答的 tool_call 时，先把 resume 跑了，别让 notify 拼出非法序列。"""
@@ -739,23 +732,17 @@ def test_process_task_continuations_defers_notify_while_turn_suspended(
         )
 
     manager = SessionManager(store=store, factory=factory)
-    assert manager.process_task_continuations() == 1
-    states = {
-        row["task_id"]: row["state"]
-        for row in store.list_task_continuations(session_id="s1")
-    }
-    assert states == {"task-notify": "pending", "task-resume": "continued"}
+    assert manager.turn_scheduler.run_once() == 1
+    states = {row["turn_id"]: row["state"] for row in store.list_session_turns("s1")}
+    assert states == {"task-notify": "queued", "task-resume": "done"}
     assert len(model.calls) == 1  # notify 被跳过，只有 resume 真正调了模型
     assert not manager.get("s1").agent.has_unanswered_tool_requests()
     assert store.load("s1")[-1].content == "resume-ok"
 
     # 挂起回合收尾之后，notify 才能轮到并正常完成。
-    assert manager.process_task_continuations() == 1
-    states = {
-        row["task_id"]: row["state"]
-        for row in store.list_task_continuations(session_id="s1")
-    }
-    assert states == {"task-notify": "continued", "task-resume": "continued"}
+    assert manager.turn_scheduler.run_once() == 1
+    states = {row["turn_id"]: row["state"] for row in store.list_session_turns("s1")}
+    assert states == {"task-notify": "done", "task-resume": "done"}
     assert len(model.calls) == 2
     assert store.load("s1")[-1].content == "notify-ok"
 

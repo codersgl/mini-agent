@@ -218,3 +218,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS session_turns_one_running
   `create_background_task` 仍在写 task_continuations，真要删需先给
   `background_tasks` 加 task_kind 并让完成后直接生成 session_turn。作为兼容层
   保留，标 deprecated。
+- 2026-12-15 Phase 2 清理完成：`background_tasks` 增 `task_kind` 列；
+  `TurnScheduler.materialize_finished_tasks()` 把终态任务物化为 `session_turns` 的
+  notify / resume turn；挂起期用户消息改存 `session_turns` 的 user turn。
+  删除 `task_continuations` / `pending_messages` 表、`ContinuationStore` /
+  `PendingMessageStore` 端口与 `ContinuationRunner`；`has_suspended_turn` /
+  `has_pending_continuation` 只读 `session_state` / `session_turns`。

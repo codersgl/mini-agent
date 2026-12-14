@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
 from .messages import Context
-from .tasks import ContinuationStore, PendingMessageStore, TaskQueue
+from .tasks import TaskQueue
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ class HistoryStore(Protocol):
 
     只包含 ``load`` / ``save``。会话元数据、工作区与后台任务分别由
     ``SessionMetaStore`` / ``WorkspaceStore`` 与 ``core.tasks`` 的
-    ``TaskQueue`` / ``ContinuationStore`` 承载——调用方按需依赖窄端口。
+    ``TaskQueue`` 承载——调用方按需依赖窄端口。
     """
 
     def load(self, session_id: str) -> list[Context]:
@@ -137,8 +137,6 @@ class SessionStore(
     SessionMetaStore,
     WorkspaceStore,
     TaskQueue,
-    ContinuationStore,
-    PendingMessageStore,
     VersionedHistoryStore,
     Protocol,
 ):
@@ -157,9 +155,6 @@ class InMemoryHistoryStore:
         self._workspaces: dict[str, Workspace] = {}
         self._session_workspace: dict[str, str] = {}
         self._tasks: dict[str, dict] = {}
-        self._continuations: dict[str, dict] = {}
-        self._pending_messages: dict[str, list[dict]] = {}
-        self._pending_seq = 0
         self._revisions: dict[str, int] = {}
 
     def load(self, session_id: str) -> list[Context]:
@@ -263,6 +258,7 @@ class InMemoryHistoryStore:
             "command": command,
             "cwd": cwd,
             "timeout": timeout,
+            "task_kind": kind,
             "status": "queued",
             "attempt": 0,
             "worker_id": None,
@@ -270,13 +266,6 @@ class InMemoryHistoryStore:
             "exit_code": None,
             "output_path": None,
             "output_preview": None,
-        }
-        self._continuations[task_id] = {
-            "task_id": task_id,
-            "session_id": session_id,
-            "tool_call_id": tool_call_id,
-            "state": "pending",
-            "kind": kind,
         }
 
     def get_background_task(self, task_id: str) -> dict | None:
@@ -357,112 +346,4 @@ class InMemoryHistoryStore:
         task["status"] = "cancelled"
         return True
 
-    def list_task_continuations(
-        self, *, session_id: str | None = None, state: str | None = None
-    ) -> list[dict]:
-        return [
-            dict(cont)
-            for cont in self._continuations.values()
-            if (session_id is None or cont["session_id"] == session_id)
-            and (state is None or cont["state"] == state)
-        ]
-
-    def list_ready_continuations(self) -> list[dict]:
-        ready = []
-        for task_id, cont in self._continuations.items():
-            task = self._tasks.get(task_id)
-            if (
-                cont["state"] == "pending"
-                and task
-                and task["status"]
-                in (
-                    "succeeded",
-                    "failed",
-                    "cancelled",
-                )
-            ):
-                ready.append(
-                    {
-                        **cont,
-                        "task_status": task["status"],
-                        "exit_code": task.get("exit_code"),
-                        "output_path": task.get("output_path"),
-                        "output_preview": task.get("output_preview"),
-                    }
-                )
-        return ready
-
-    def claim_task_continuation(self, task_id: str) -> bool:
-        cont = self._continuations.get(task_id)
-        if cont is None or cont["state"] != "pending":
-            return False
-        cont["state"] = "resumed"
-        return True
-
-    def set_task_continuation_state(self, task_id: str, state: str) -> None:
-        if task_id in self._continuations:
-            self._continuations[task_id]["state"] = state
-
-    def reset_resumed_continuations(self) -> int:
-        count = 0
-        for cont in self._continuations.values():
-            if cont["state"] == "resumed":
-                cont["state"] = "pending"
-                count += 1
-        return count
-
-    def has_pending_continuation(self, session_id: str) -> bool:
-        return any(
-            cont["session_id"] == session_id and cont["state"] in ("pending", "resumed")
-            for cont in self._continuations.values()
-        )
-
-    def has_suspended_turn(self, session_id: str) -> bool:
-        return any(
-            cont["session_id"] == session_id
-            and cont.get("kind") == "resume"
-            and cont["state"] in ("pending", "resumed")
-            for cont in self._continuations.values()
-        )
-
     # —— 挂起期间待发消息（落库队列的内存实现）——
-
-    def enqueue_pending_message(
-        self,
-        session_id: str,
-        message: str,
-        attachments: Sequence[dict[str, str]] = (),
-    ) -> int:
-        self._pending_seq += 1
-        queue = self._pending_messages.setdefault(session_id, [])
-        queue.append(
-            {
-                "id": self._pending_seq,
-                "session_id": session_id,
-                "message": message,
-                "attachments": [dict(item) for item in attachments],
-            }
-        )
-        return len(queue)
-
-    def list_pending_messages(self, session_id: str) -> list[dict]:
-        return [dict(item) for item in self._pending_messages.get(session_id, [])]
-
-    def count_pending_messages(self, session_id: str) -> int:
-        return len(self._pending_messages.get(session_id, []))
-
-    def list_pending_message_sessions(self) -> list[str]:
-        return sorted(self._pending_messages)
-
-    def claim_pending_message(self, session_id: str) -> dict | None:
-        queue = self._pending_messages.get(session_id) or []
-        if not queue:
-            return None
-        return queue.pop(0)
-
-    def restore_pending_message(self, item: dict) -> None:
-        queue = self._pending_messages.setdefault(item["session_id"], [])
-        queue.insert(0, item)
-
-    def delete_pending_messages(self, session_id: str) -> int:
-        return len(self._pending_messages.pop(session_id, []))

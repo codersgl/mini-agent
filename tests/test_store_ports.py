@@ -5,14 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from mini_agent import (
-    ContinuationStore,
     HistoryStore,
     InMemoryHistoryStore,
-    PendingMessageStore,
     SessionMetaStore,
     SessionStore,
     SqliteHistoryStore,
     TaskQueue,
+    TurnQueue,
     UserMessage,
     VersionedHistoryStore,
     WorkspaceStore,
@@ -29,8 +28,6 @@ def test_both_implementations_satisfy_every_narrow_protocol(tmp_path: Path) -> N
         SessionMetaStore,
         WorkspaceStore,
         TaskQueue,
-        ContinuationStore,
-        PendingMessageStore,
         VersionedHistoryStore,
         SessionStore,
     )
@@ -75,7 +72,7 @@ def test_workspace_contract(tmp_path: Path) -> None:
         assert store.get_workspace(workspace.id) is None
 
 
-def test_task_queue_and_continuation_contract(tmp_path: Path) -> None:
+def test_task_queue_contract(tmp_path: Path) -> None:
     for store in _stores(tmp_path):
         store.create_background_task(
             task_id="t1",
@@ -85,56 +82,32 @@ def test_task_queue_and_continuation_contract(tmp_path: Path) -> None:
             cwd=str(tmp_path),
             timeout=30,
         )
-        assert store.get_background_task("t1")["status"] == "queued"  # type: ignore[index]
-        assert store.has_pending_continuation("s1") is True
+        task = store.get_background_task("t1")
+        assert task is not None and task["status"] == "queued"
+        assert task["task_kind"] == "notify"
 
         claimed = store.claim_background_task("w1", lease_seconds=30)
         assert claimed is not None and claimed["task_id"] == "t1"
 
         store.finish_background_task("t1", status="succeeded", exit_code=0)
-        ready = store.list_ready_continuations()
-        assert [item["task_id"] for item in ready] == ["t1"]
-        assert store.claim_task_continuation("t1") is True
-        store.set_task_continuation_state("t1", "continued")
-        assert store.has_pending_continuation("s1") is False
+        assert store.get_background_task("t1")["status"] == "succeeded"  # type: ignore[index]
 
 
-def test_pending_message_queue_contract(tmp_path: Path) -> None:
-    attachments = [{"media_type": "image/png", "data": "AAAA"}]
+def test_task_kind_records_resume(tmp_path: Path) -> None:
     for store in _stores(tmp_path):
-        assert store.count_pending_messages("s1") == 0
-        assert store.enqueue_pending_message("s1", "first") == 1
-        assert store.enqueue_pending_message("s1", "second", attachments) == 2
-        rows = store.list_pending_messages("s1")
-        assert [row["message"] for row in rows] == ["first", "second"]
-        assert rows[1]["attachments"] == attachments
-
-        claimed = store.claim_pending_message("s1")
-        assert claimed is not None and claimed["message"] == "first"
-        store.restore_pending_message(claimed)
-        assert store.count_pending_messages("s1") == 2
-        assert store.claim_pending_message("s1")["message"] == "first"  # type: ignore[index]
-
-        assert store.delete_pending_messages("s1") == 1
-        assert store.count_pending_messages("s1") == 0
-        assert store.claim_pending_message("s1") is None
-
-
-def test_has_suspended_turn_only_counts_resume_continuations(tmp_path: Path) -> None:
-    for store in _stores(tmp_path):
-        store.create_background_task(
-            task_id="n1", session_id="s1", tool_call_id="c1", command="echo 1"
-        )
         store.create_background_task(
             task_id="r1",
-            session_id="s2",
-            tool_call_id="c2",
-            command="echo 2",
+            session_id="s1",
+            tool_call_id="c1",
+            command="echo hi",
             kind="resume",
         )
-        assert store.has_suspended_turn("s1") is False  # notify 不算挂起型回合
-        assert store.has_suspended_turn("s2") is True
-        assert store.has_pending_continuation("s1") is True
+        assert store.get_background_task("r1")["task_kind"] == "resume"  # type: ignore[index]
+
+
+def test_sqlite_implements_turn_queue(tmp_path: Path) -> None:
+    """memory 实现只用于旧端口；TurnQueue 走 SQLite 实现（TurnScheduler 用）。"""
+    assert isinstance(SqliteHistoryStore(tmp_path / "turn.db"), TurnQueue)
 
 
 def test_versioned_history_cas_contract(tmp_path: Path) -> None:

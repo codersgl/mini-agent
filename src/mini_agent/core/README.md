@@ -28,7 +28,7 @@
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `TaskSubmitted` / `TaskSuspended` / `RunFinished` |
 | `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()`、`TokenUsage` 与 `ContextUsage` |
 | `history.py` | `HistoryStore` 最小端口、`SessionMetaStore`、`WorkspaceStore`、`VersionedHistoryStore`、`SessionStore` 组合端口、`SessionSummary`、`InMemoryHistoryStore` |
-| `tasks.py` | `TaskQueue` / `ContinuationStore` / `PendingMessageStore` 端口（后台任务租约队列、续跑状态机、待发消息） |
+| `tasks.py` | `TaskQueue` / `TurnQueue` 端口（后台任务租约队列 + per-session turn mailbox） |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
 | `errors.py` | `MiniAgentError` / `ConfigError` / `StaleSessionError` |
 
@@ -51,8 +51,7 @@
   （最小核心端口）。会话元数据、工作区与后台任务各有窄端口：`SessionMetaStore`
   （`get_title` / `set_title` / `exists` / `list_sessions` / `delete`）、
   `WorkspaceStore`、`core.tasks.TaskQueue`（`create_background_task` /
-  `claim_background_task` / …）与 `ContinuationStore`（`list_ready_continuations` /
-  `claim_task_continuation` / …）、`PendingMessageStore`（挂起期待发消息，落 `pending_messages` 表）。
+  `claim_background_task` / …）与 `TurnQueue`（`session_turns` / `session_state`）。
   另有 `VersionedHistoryStore`（`get_revision` / `save_if_revision`）：乐观并发 CAS，
   写前对 revision；不匹配则 `StaleSessionError`。
   `SessionStore` 是过渡期给 `SessionManager` 用的

@@ -1,4 +1,4 @@
-"""SessionManager 拆成四个服务后的组合与委托测试。"""
+"""SessionManager 拆分后的服务组合与委托测试。"""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ from pathlib import Path
 import pytest
 
 from mini_agent import SqliteHistoryStore, StaleSessionError, UserMessage
-from mini_agent.interfaces.web.continuation import ContinuationRunner
 from mini_agent.interfaces.web.session_registry import SessionRegistry
 from mini_agent.interfaces.web.sessions import SessionManager
 from mini_agent.interfaces.web.title_service import TitleService
+from mini_agent.interfaces.web.turn_scheduler import TurnScheduler
 from mini_agent.interfaces.web.workspace_service import WorkspaceService
 
 
-def test_session_manager_composes_the_four_services(tmp_path: Path) -> None:
+def test_session_manager_composes_the_services(tmp_path: Path) -> None:
     manager = SessionManager(
         store=SqliteHistoryStore(tmp_path / "sessions.db"),
         default_workspace_root=tmp_path,
@@ -22,7 +22,7 @@ def test_session_manager_composes_the_four_services(tmp_path: Path) -> None:
     assert isinstance(manager._registry, SessionRegistry)
     assert isinstance(manager._workspaces, WorkspaceService)
     assert isinstance(manager._titles, TitleService)
-    assert isinstance(manager._continuations, ContinuationRunner)
+    assert isinstance(manager._turn_scheduler, TurnScheduler)
     assert manager.workspace_root_for_session("none") == tmp_path
 
 

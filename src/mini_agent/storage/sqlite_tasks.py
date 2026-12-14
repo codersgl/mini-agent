@@ -22,27 +22,20 @@ class TaskQueueMixin:
         timeout: float | None = None,
         kind: str = "notify",
     ) -> None:
-        """登记一个排队中的后台任务及其待续跑项（同一个事务）。
+        """登记一个排队中的后台任务（``task_kind`` 记 notify / resume）。
 
-        ``kind``: ``notify`` = 完成时以 NotificationMessage 起新回合（默认）；
-        ``resume`` = 挂起型（用同一 tool_call_id 的 ToolResponse 续跑）。
+        完成后的「生成 session turn」由 ``TurnScheduler`` 依据终态任务统一做，
+        这里不再写另一张续跑表。
         """
         with closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO background_tasks
-                    (task_id, session_id, tool_call_id, command, cwd, timeout, status)
-                VALUES (?, ?, ?, ?, ?, ?, 'queued')
+                    (task_id, session_id, tool_call_id, command, cwd, timeout,
+                     task_kind, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')
                 """,
-                (task_id, session_id, tool_call_id, command, cwd, timeout),
-            )
-            conn.execute(
-                """
-                INSERT INTO task_continuations
-                    (task_id, session_id, tool_call_id, kind)
-                VALUES (?, ?, ?, ?)
-                """,
-                (task_id, session_id, tool_call_id, kind),
+                (task_id, session_id, tool_call_id, command, cwd, timeout, kind),
             )
 
     def get_background_task(self, task_id: str) -> dict[str, Any] | None:

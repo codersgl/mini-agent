@@ -8,12 +8,11 @@ FastAPI 适配层：HTTP / SSE → `SessionManager` → `Agent`。默认只监�
 | --- | --- |
 | `app.py` | `create_app()`：路由、SSE、静态前端挂载 |
 | `schemas.py` | 请求/响应 Pydantic 模型与图片附件校验（从 `app.py` 拆出） |
-| `sessions.py` | `SessionManager`：薄 façade（委托下面四个服务） |
+| `sessions.py` | `SessionManager`：薄 façade（委托下面的服务） |
 | `session_registry.py` | `SessionRegistry`：`session_id` → `Session`（`Agent` + 锁）的进程内缓存 |
 | `workspace_service.py` | `WorkspaceService`：工作区 CRUD、根目录解析、目录浏览 |
 | `title_service.py` | `TitleService`：与会话解耦的标题生成 |
-| `continuation.py` | `ContinuationRunner`：挂起期间消息排队与后台任务续跑（旧链路） |
-| `turn_scheduler.py` | `TurnScheduler`：per-session mailbox + 显式状态机（Phase 1，见 `docs/scheduling-rfc.md`） |
+| `turn_scheduler.py` | `TurnScheduler`：per-session mailbox + 显式状态机（见 `docs/scheduling-rfc.md`） |
 | `tasks.py` | 后台任务：`SessionTaskPort`（调度端口）、`continuation_content`、`start_continuation_loop`（续跑轮询线程，走 `TurnScheduler`） |
 | `__main__.py` | `mini-agent-web` 启动入口（含续跑线程的启动） |
 
@@ -162,30 +161,29 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 
 ## 后台任务（提交即回执 + 完成通知）
 
-- `background_bash` 调用由 `SessionTaskPort.schedule` 落库（`background_tasks` +
-  `task_continuations`），立即回一条 `ToolResponse` 回执并下发 `task_submitted` 事件；
-  原回合照常结束，会话可继续发消息、可同时提交多条。
+- `background_bash` 调用由 `SessionTaskPort.schedule` 落库（`background_tasks`，
+  `task_kind` 记 `notify` / `resume`），立即回一条 `ToolResponse` 回执并下发
+  `task_submitted` 事件；原回合照常结束，会话可继续发消息、可同时提交多条。
 - 任务由独立进程 `mini-agent-worker` 从 SQLite 租约队列领取执行（`worker_id` +
   `lease_until` 30s 心跳；租约过期重跑，超上限判 failed）。任务状态：
-  `queued|running|succeeded|failed|cancelled`；续跑项 `pending|resumed|continued`，
-  `kind` 为 `notify`（默认）或 `resume`。
+  `queued|running|succeeded|failed|cancelled`。
 - `mini-agent-web` 启动时 `start_continuation_loop` 起守护线程，轮询
-  `SessionManager.process_task_continuations()`：对 `list_ready_continuations()` 的
-  条目 `claim_task_continuation`（CAS pending→resumed）→ 经 `SessionRegistry.locked` 拿锁 →
-  `kind=notify` 追加 `NotificationMessage` 并 `Agent.notify(text)` 起新回合（不追加
-  user 消息）；`kind=resume` 用同一 `tool_call_id` 的 `ToolResponse` 调 `Agent.resume`
-  → `save` → 置 `continued`。启动时 `reset_resumed_continuations()` 做对账。同会话
-  仍有未应答的挂起型 tool_call 时，`kind=notify` 的续跑项先跳过（等该会话的
-  `resume` 续跑收尾），`Agent.notify` 也会拒绝这种调用。
+  `TurnScheduler.run_once()`：`materialize_finished_tasks` 把终态 `background_tasks`
+  物化成 `session_turns` 的 notify / resume turn，按 `session_state.phase` 的 eligibility
+  取队首（idle 取 user/notify；suspended 只取匹配 `awaiting_tool_call_id` 的 resume）→
+  claim（lease）→ 经 `SessionRegistry.locked` 拿锁 → 执行 → 单事务
+  `commit_session_turn`（history revision CAS + turn done + 新 phase）。同会话
+  仍有未应答的挂起型 tool_call 时，`kind=notify` 不会被放行（等该会话的 resume
+  续跑收尾），`Agent.notify` 也会拒绝这种调用。
 - `background_bash_wait` 为挂起型变体：`task_suspended` 事件后本回合结束；前端
   `pollTaskContinuation` 轮询 `GET /sessions/{id}/status` 的 `pending_continuation`，
   变为 false 后 `openSession` 重载。`task_submitted` 同样触发该轮询。
 - **挂起期间同会话的新消息排队**：会话有未应答的 tool_call 时，`POST /sessions/{id}/messages`
   返回 `queued=true` / `queue_position`，`.../messages/stream` 下发一条 `queued` 事件；
   不直接追加 `UserMessage`（否则会插到未应答的 `AssistantMessage.tool_calls` 之后，形成
-  非法消息序列、被 provider 400 拒绝）。队列落 SQLite 的 `pending_messages` 表（重启不丢），
-  续跑完成后 `process_task_continuations` 会把该会话队列里的消息按到达顺序自动送入
-  （`SessionManager.queue_message` / `_drain_queued_messages`）。
+  非法消息序列、被 provider 400 拒绝）。消息直接进 `session_turns` 的 `user` turn
+  （重启不丢），由 `TurnScheduler` 在该会话回到 idle 后按 seq 依次执行
+  （`SessionManager.queue_message`）。
 - 全量输出落 `~/.mini-agent/tasks/<task_id>.log`，`output_preview` 截断后进上下文。
   工作目录=会话工作区 root，权限、钩子、`shell_environment_policy` 与 `bash` 一致。
 - 非流式 `POST /messages` 响应含 `suspended` / `task_id`；SSE 增 `task_submitted` /
@@ -203,8 +201,8 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 ## 测试
 
 `tests/test_web.py` 通过注入 `SessionManager` 与假模型工厂避免真实请求；缺少
-`web` extra 时用 `importorskip` 自动跳过。`tests/test_web_services.py` 覆盖四个小服务
-的组合与委托；`tests/test_architecture.py` 强制分层依赖方向。
+`web` extra 时用 `importorskip` 自动跳过。`tests/test_web_services.py` 覆盖各服务的
+组合与委托；`tests/test_architecture.py` 强制分层依赖方向。
 
 ## 安全
 

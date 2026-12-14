@@ -1,4 +1,4 @@
-"""会话 turn 调度器（Phase 1）：per-session mailbox + 显式状态机。
+"""会话 turn 调度器：per-session mailbox + 显式状态机。
 
 被调度的单位是 turn（一次会话推进：user / notify / resume），不是 task，也不是
 消息。`session_state.phase` 只有三种：``idle`` / ``running`` / ``suspended``。
@@ -12,31 +12,25 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol
 
 from ...core.events import TaskSuspended
 from ...core.history import VersionedHistoryStore
 from ...core.messages import ImageAttachment
-from ...core.tasks import ContinuationStore, PendingMessageStore, TurnQueue
+from ...core.tasks import TaskQueue, TurnQueue
 from .session_registry import SessionRegistry
 from .tasks import continuation_content
 
 logger = logging.getLogger(__name__)
 
 
-class TurnSchedulerStore(
-    TurnQueue,
-    ContinuationStore,
-    PendingMessageStore,
-    VersionedHistoryStore,
-    Protocol,
-):
+class TurnSchedulerStore(TurnQueue, TaskQueue, VersionedHistoryStore, Protocol):
     """``TurnScheduler`` 依赖的存储面（结构化端口，不绑定 SqliteHistoryStore）。
 
-    新 ``session_turns`` / ``session_state`` 端口（``TurnQueue``）+ revision
-    （``VersionedHistoryStore``，幂等重放用）+ Phase 1 回填旧表用的
-    ``ContinuationStore`` / ``PendingMessageStore``。
+    ``session_turns`` / ``session_state`` 端口（``TurnQueue``）+ 终态任务扫描
+    （``TaskQueue``）+ revision（``VersionedHistoryStore``，幂等重放用）。
     """
 
 
@@ -64,60 +58,77 @@ class TurnScheduler:
         self._backoff_max = backoff_max
         self._max_concurrent_sessions = max_concurrent_sessions
 
-    # —— 旧链路回填（Phase 1 过渡，幂等）——
+    # —— 终态任务 → session turn（唯一入口）——
 
-    def ingest_legacy_continuations(self) -> int:
-        """把仍走旧表的已就绪 ``task_continuations`` 回填成 ``session_turns``。
+    @staticmethod
+    def _is_terminal(status: Any) -> bool:
+        return status in ("succeeded", "failed", "cancelled")
 
-        ``turn_id`` 直接沿用 task_id，重复调用不会重复入队；回填后把旧续跑项
-        标成 ``migrated``（旧读方法不再把它当 pending）。resume 项同时把会话
-        置回 suspended（显式状态机的事实源）。
+    def materialize_finished_tasks(self) -> int:
+        """把已到终态、还没生成 turn 的后台任务物化成 ``session_turns``。
+
+        ``task_kind``（notify | resume）决定 turn 的 kind；``turn_id`` 直接沿用
+        task_id，所以重复调用是幂等的。resume 任务把会话置回 suspended，
+        等 ``awaiting_tool_call_id`` 匹配。返回新建条数。
         """
-        migrated = 0
-        for item in self._store.list_ready_continuations():
-            task_id = str(item["task_id"])
-            if self._store.get_session_turn(task_id) is not None:
+        created = 0
+        for task in self._store.list_background_tasks():
+            if not self._is_terminal(task.get("status")):
                 continue
+            turn_id = str(task["task_id"])
+            if self._store.get_session_turn(turn_id) is not None:
+                continue
+            kind = "resume" if task.get("task_kind") == "resume" else "notify"
             payload: dict[str, Any] = {
-                "content": continuation_content(item),
-                "source_task_id": task_id,
+                "content": continuation_content(task),
+                "source_task_id": turn_id,
             }
-            kind = item.get("kind") or "notify"
             if kind == "resume":
-                payload["tool_call_id"] = item["tool_call_id"]
+                payload["tool_call_id"] = task["tool_call_id"]
                 self._store.set_session_state(
-                    item["session_id"],
+                    task["session_id"],
                     "suspended",
-                    awaiting_tool_call_id=item["tool_call_id"],
+                    awaiting_tool_call_id=task["tool_call_id"],
                 )
             self._store.enqueue_session_turn(
-                item["session_id"], kind, payload, turn_id=task_id
+                task["session_id"], kind, payload, turn_id=turn_id
             )
-            self._store.set_task_continuation_state(task_id, "migrated")
-            migrated += 1
-        return migrated
+            created += 1
+        return created
 
-    def ingest_legacy_pending_messages(self) -> int:
-        """把旧 ``pending_messages`` 队列回填成 ``user`` turn（幂等）。"""
-        migrated = 0
-        for session_id in self._store.list_pending_message_sessions():
-            for item in self._store.list_pending_messages(session_id):
-                turn_id = f"pending:{item['id']}"
-                if self._store.get_session_turn(turn_id) is not None:
-                    continue
-                self._store.enqueue_session_turn(
-                    session_id,
-                    "user",
-                    {
-                        "message": item["message"],
-                        "attachments": item.get("attachments") or [],
-                        "source_pending_id": item["id"],
-                    },
-                    turn_id=turn_id,
-                )
-                migrated += 1
-            self._store.delete_pending_messages(session_id)
-        return migrated
+    # —— 挂起期间的用户消息（直接进 mailbox 的 user turn）——
+
+    def queue_message(
+        self,
+        session_id: str,
+        message: str,
+        attachments: Sequence[ImageAttachment] = (),
+    ) -> int:
+        """挂起期间收到的用户消息 -> 一条 ``user`` turn；返回 1 起的排队位次。"""
+        self._store.enqueue_session_turn(
+            session_id,
+            "user",
+            {
+                "message": message,
+                "attachments": [item.to_dict() for item in attachments],
+            },
+        )
+        return self.queued_message_count(session_id)
+
+    def queued_message_count(self, session_id: str) -> int:
+        """该会话 mailbox 里还在排队的 user turn 数。"""
+        return sum(
+            1
+            for turn in self._store.list_session_turns(session_id, state="queued")
+            if turn.get("kind") == "user"
+        )
+
+    def forget(self, session_id: str) -> None:
+        self._store.delete_session_turns(session_id)
+
+    def forget_many(self, session_ids: Sequence[str]) -> None:
+        for session_id in session_ids:
+            self._store.delete_session_turns(session_id)
 
     # —— eligibility ——
 
@@ -159,8 +170,7 @@ class TurnScheduler:
         并行执行**（线程池），一个会话的长 turn 不会挡住别的会话。
         传 ``session_id`` 时只处理该会话（``POST .../tasks/continue`` 用）。
         """
-        self.ingest_legacy_continuations()
-        self.ingest_legacy_pending_messages()
+        self.materialize_finished_tasks()
         self._store.requeue_expired_session_turns(self._max_attempts)
         jobs: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for sid in self._store.list_session_turn_sessions():

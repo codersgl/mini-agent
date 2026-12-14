@@ -133,8 +133,8 @@ def test_scheduler_failure_requeues_with_backoff_and_last_error(tmp_path: Path) 
     assert scheduler.run_once() == 0
 
 
-def test_scheduler_ingests_legacy_continuations(tmp_path: Path) -> None:
-    """旧 task_continuations 就绪项会回填成 session_turn（先 resume 后 notify）。"""
+def test_scheduler_materializes_finished_tasks(tmp_path: Path) -> None:
+    """终态任务按 task_kind 物化成 session turn（先 resume 后 notify）。"""
     store = SqliteHistoryStore(tmp_path / "sessions.db")
     store.save(
         "s1",
@@ -183,21 +183,25 @@ def test_scheduler_ingests_legacy_continuations(tmp_path: Path) -> None:
     assert store.get_session_turn("legacy-resume")["state"] == "done"
     assert store.get_session_turn("legacy-notify")["state"] == "queued"
     assert store.get_session_state("s1")["phase"] == "idle"
-    assert store.list_task_continuations(state="pending") == []
 
     assert scheduler.run_once() == 1
     assert store.get_session_turn("legacy-notify")["state"] == "done"
 
 
-def test_scheduler_ingests_legacy_pending_messages(tmp_path: Path) -> None:
-    """旧 pending_messages 也会回填成 user turn 并被执行。"""
+def test_scheduler_queue_message_creates_user_turn(tmp_path: Path) -> None:
+    """挂起期消息直接进 mailbox 的 user turn（不再有单独的待发消息表）。"""
     store = SqliteHistoryStore(tmp_path / "sessions.db")
     store.save("s1", [])
-    store.enqueue_pending_message("s1", "怎么样了", [])
     scheduler = _make(store, ScriptedModel(AssistantMessage(content="ok")))
+    assert scheduler.queue_message("s1", "怎么样了", []) == 1
+    assert scheduler.queued_message_count("s1") == 1
+
+    turns = store.list_session_turns("s1")
+    assert [turn["kind"] for turn in turns] == ["user"]
+    assert turns[0]["payload"]["message"] == "怎么样了"
 
     assert scheduler.run_once() == 1
-    assert store.count_pending_messages("s1") == 0
+    assert scheduler.queued_message_count("s1") == 0
     assert store.load("s1")[-1].content == "ok"
 
 

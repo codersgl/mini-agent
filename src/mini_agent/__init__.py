@@ -57,7 +57,7 @@ from .core.model import (
     TextChunk,
     ToolControlModel,
 )
-from .core.tasks import ContinuationStore, PendingMessageStore, TaskQueue, TurnQueue
+from .core.tasks import TaskQueue, TurnQueue
 from .core.tokens import ContextUsage, TokenUsage
 from .providers import OpenAICompatibleModel
 from .storage import SqliteHistoryStore
@@ -75,7 +75,6 @@ __all__ = [
     "ConfigError",
     "Context",
     "ContextUsage",
-    "ContinuationStore",
     "EchoTool",
     "HistoryStore",
     "ImageAttachment",
@@ -86,7 +85,6 @@ __all__ = [
     "ModelInfo",
     "NotificationMessage",
     "OpenAICompatibleModel",
-    "PendingMessageStore",
     "ProviderConfig",
     "ReasoningChunk",
     "ReasoningDelta",

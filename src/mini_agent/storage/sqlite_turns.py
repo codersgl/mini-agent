@@ -229,6 +229,17 @@ class TurnQueueMixin:
                     (state, error, turn_id),
                 )
 
+    def delete_session_turns(self, session_id: str) -> int:
+        """删该会话的全部 session_turn，并清掉 session_state 行。"""
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                "DELETE FROM session_turns WHERE session_id = ?", (session_id,)
+            )
+            conn.execute(
+                "DELETE FROM session_state WHERE session_id = ?", (session_id,)
+            )
+        return cur.rowcount
+
     def requeue_expired_session_turns(self, max_attempts: int = 5) -> list[str]:
         """租约过期的 running turn：未超重试上限的重新入队，否则判 failed。"""
         with closing(self._connect()) as conn, conn:

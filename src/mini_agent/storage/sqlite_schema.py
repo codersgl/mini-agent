@@ -12,6 +12,7 @@ _TASK_FIELDS = (
     "command",
     "cwd",
     "timeout",
+    "task_kind",
     "status",
     "attempt",
     "worker_id",
@@ -80,6 +81,7 @@ CREATE TABLE IF NOT EXISTS background_tasks (
     command TEXT NOT NULL,
     cwd TEXT NOT NULL DEFAULT '',
     timeout REAL,
+    task_kind TEXT NOT NULL DEFAULT 'notify',
     status TEXT NOT NULL DEFAULT 'queued',
     attempt INTEGER NOT NULL DEFAULT 0,
     worker_id TEXT,
@@ -89,22 +91,6 @@ CREATE TABLE IF NOT EXISTS background_tasks (
     output_preview TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS task_continuations (
-    task_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    tool_call_id TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'pending',
-    kind TEXT NOT NULL DEFAULT 'notify',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS pending_messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL,
-    message TEXT NOT NULL,
-    attachments TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS session_turns (
     turn_id TEXT PRIMARY KEY,

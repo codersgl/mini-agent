@@ -159,9 +159,10 @@ CLI 用 `--trust-here` 信任当前目录；`mini-agent-web` 可用 `--trust-wor
 谁先回。`background_bash_wait` 保留挂起型语义：本回合挂起，完成后用同一
 `tool_call_id` 的 `ToolResponse` 走 `Agent.resume()` 续跑。
 
-- 任务状态存于会话库（默认 `~/.mini-agent/sessions.db`）的 `background_tasks` /
-  `task_continuations` 表；状态机 `queued → running → succeeded | failed | cancelled`，
-  续跑项 `pending → resumed → continued`（`kind` 为 `notify` 或 `resume`）。
+- 任务状态存于会话库（默认 `~/.mini-agent/sessions.db`）的 `background_tasks` 表
+  （`task_kind` 记 `notify` / `resume`）：`queued → running → succeeded | failed | cancelled`。
+  终态任务由 `TurnScheduler` 物化成 `session_turns` 的对应 turn（`session_state`
+  phase 为 idle / running / suspended），按会话串行、跨会话并行执行。
 - 由独立进程 `mini-agent-worker`（`interfaces/worker.py` 的 `BackgroundTaskWorker`）
   从 SQLite 租约队列领取并执行：`worker_id` + `lease_until` 心跳续租（30s），租约
   过期且未超过重试上限的重新入队，超限判 `failed`；web 进程负责启动对账与续跑。

@@ -332,6 +332,13 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
                     reply = event.message
         except MiniAgentError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if suspended_task is not None and isinstance(manager.store, TurnQueue):
+            # 非流式路径同样要落显式状态：拦截下一条消息靠 session_state.phase。
+            manager.store.set_session_state(
+                session_id,
+                "suspended",
+                awaiting_tool_call_id=suspended_task.tool_call_id,
+            )
         manager.save(session_id, session.agent)
         messages = _messages(session)
         usage = session.agent.context_usage()

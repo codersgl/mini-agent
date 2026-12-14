@@ -3,13 +3,13 @@
 ``Agent`` 持有可变历史，不能跨会话共享；同一会话的并发请求必须串行执行，
 否则历史会交错。持久化由 :class:`SessionStore` 在 ``run`` 之外完成。
 
-按职责拆成四个小服务（同目录），本模块的 :class:`SessionManager` 是薄 façade，
+按职责拆成小服务（同目录），本模块的 :class:`SessionManager` 是薄 façade，
 保持对外调用面不变：
 
 - :class:`SessionRegistry`：``session_id`` → ``Session`` 的进程内缓存 + 锁
 - :class:`WorkspaceService`：工作区 CRUD、会话根目录解析、目录浏览
 - :class:`TitleService`：与会话解耦的标题生成
-- :class:`ContinuationRunner`：挂起期间的消息排队与后台任务续跑
+- :class:`TurnScheduler`：per-session mailbox + 显式状态机（含挂起期消息排队）
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from ...core.messages import ImageAttachment
 from ...core.model import ChatModel
 from ...core.tasks import TurnQueue
 from ...tools import ToolRegistry
-from .continuation import ContinuationRunner, QueuedMessage
 from .session_registry import Session, SessionRegistry
 from .tasks import SessionTaskPort
 from .title_service import TitleService
@@ -46,7 +45,6 @@ __all__ = [
     "DirectoryEntry",
     "DirectoryListing",
     "ModelBuilder",
-    "QueuedMessage",
     "Session",
     "SessionManager",
 ]
@@ -80,13 +78,12 @@ class SessionManager:
             workspace_root=self._workspaces.workspace_root_for_session,
             task_port_factory=lambda session_id: SessionTaskPort(self, session_id),
         )
-        self._continuations = ContinuationRunner(store, self._registry)
         self._turn_scheduler = TurnScheduler(store, self._registry)
         self._titles = TitleService(store, settings=settings, title_model=title_model)
 
     @property
     def turn_scheduler(self) -> TurnScheduler:
-        """Phase 1 的 per-session turn 调度器（``start_continuation_loop`` 用）。"""
+        """per-session turn 调度器（``start_continuation_loop`` 用）。"""
         return self._turn_scheduler
 
     @property
@@ -119,10 +116,7 @@ class SessionManager:
 
     def has_pending_continuation(self, session_id: str) -> bool:
         """该会话是否有挂起的后台任务回合（等待完成 / 正在续跑）。"""
-        if self._continuations.has_pending_continuation(session_id):
-            return True
-        # Phase 1：session_state/session_turns 是新调度器的事实源（旧表迁移后为
-        # migrated/pending 不再能代表）。用 ``TurnQueue`` 端口判定能力，不再试探属性。
+        # 唯一事实源：session_state / session_turns。
         if isinstance(self._store, TurnQueue):
             if self._store.get_session_state(session_id).get("phase") in (
                 "running",
@@ -134,12 +128,16 @@ class SessionManager:
                 for turn in self._store.list_session_turns(session_id)
             ):
                 return True
+            for task in self._store.list_background_tasks(session_id):
+                if task.get("status") in ("queued", "running"):
+                    return True
+                # 终态但还没被 TurnScheduler 物化成 turn：也算等待续跑。
+                if self._store.get_session_turn(str(task.get("task_id"))) is None:
+                    return True
         return False
 
     def has_suspended_turn(self, session_id: str) -> bool:
         """该会话是否有未完成的挂起型（kind=resume）回合。"""
-        if self._continuations.has_suspended_turn(session_id):
-            return True
         if isinstance(self._store, TurnQueue):
             return self._store.get_session_state(session_id).get("phase") == "suspended"
         return False
@@ -151,17 +149,10 @@ class SessionManager:
         attachments: Sequence[ImageAttachment] = (),
     ) -> int:
         """把挂起期间收到的用户消息排队（按到达顺序），返回 1 起的排位。"""
-        return self._continuations.queue_message(session_id, message, attachments)
+        return self._turn_scheduler.queue_message(session_id, message, attachments)
 
     def queued_message_count(self, session_id: str) -> int:
-        return self._continuations.queued_message_count(session_id)
-
-    def process_task_continuations(
-        self, limit: int | None = None, *, session_id: str | None = None
-    ) -> int:
-        return self._continuations.process_task_continuations(
-            limit, session_id=session_id
-        )
+        return self._turn_scheduler.queued_message_count(session_id)
 
     def _build_model(
         self, tools: ToolRegistry, provider_name: str, model_name: str
@@ -233,7 +224,7 @@ class SessionManager:
         if removed is None:
             return False
         self._registry.evict_many(removed)
-        self._continuations.forget_many(removed)
+        self._turn_scheduler.forget_many(removed)
         return True
 
     def discard_if_empty(self, session_id: str) -> bool:
@@ -299,5 +290,5 @@ class SessionManager:
 
     def delete(self, session_id: str) -> bool:
         """删除会话（内存缓存 + 持久化）；返回是否确实存在过。"""
-        self._continuations.forget(session_id)
+        self._turn_scheduler.forget(session_id)
         return self._registry.delete(session_id)

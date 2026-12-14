@@ -16,6 +16,6 @@
 - 通过 `bootstrap.build_agent()` 构造 `Agent`。
 - 历史持久化在 `run` 之外用 `HistoryStore` 等存储端口完成。
 - Web 的 `SessionManager` 是薄 façade，内部拆成 `SessionRegistry` / `WorkspaceService` /
-  `TitleService` / `ContinuationRunner` 四个服务。
+  `TitleService` / `TurnScheduler`。
 - 只在接口层使用 `print` / `input` / HTTP 等 I/O。
 - 新增入口不要修改 `core/`；桌面壳放在仓库根目录 `desktop/`，复用同一后端。

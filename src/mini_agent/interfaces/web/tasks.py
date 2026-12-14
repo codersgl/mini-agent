@@ -70,15 +70,13 @@ def continuation_content(task: dict[str, Any]) -> str:
 
 
 def start_continuation_loop(manager: Any, *, interval: float = 0.5) -> threading.Event:
-    """在 web 进程里起一个守护线程：轮询「已就绪的续跑项」并触发续跑。
+    """在 web 进程里起一个守护线程：轮询 session turn mailbox 并触发执行。
 
-    同时先做一次启动对账：上次已抢到 resumed 但没跑完的续跑项回到 pending。
-    返回一个 ``threading.Event``，置位即可停止。
-
-    调度统一走 :class:`~mini_agent.interfaces.web.turn_scheduler.TurnScheduler`
-    （``SessionManager.turn_scheduler``）：按会话显式状态机推进。
+    返回一个 ``threading.Event``，置位即可停止。调度统一走
+    :class:`~mini_agent.interfaces.web.turn_scheduler.TurnScheduler`
+    （``SessionManager.turn_scheduler``）：按会话显式状态机推进，启动对账
+    （租约过期回收）由 ``TurnScheduler.run_once`` 自己完成。
     """
-    manager.store.reset_resumed_continuations()
     scheduler = manager.turn_scheduler
     stop = threading.Event()
 
