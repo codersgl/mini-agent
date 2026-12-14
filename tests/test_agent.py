@@ -247,6 +247,20 @@ def test_context_usage_prefers_provider_reported_tokens() -> None:
     assert agent.context_usage().tokens == 5120
 
 
+def test_context_usage_snapshot_is_a_single_tuple() -> None:
+    """真实用量与历史长度存成一个 tuple，一次读，避免两个字段的撕裂读。"""
+    from mini_agent import TokenUsage
+
+    usage = TokenUsage(prompt_tokens=5000, completion_tokens=120, total_tokens=5120)
+    agent = Agent(
+        model=_UsageModel(AssistantMessage(content="ok"), usage),
+        tools=default_registry(),
+        config=AgentConfig(system_prompt="test", context_window=100000),
+    )
+    agent.run("hello")
+    assert agent._context_usage_snapshot == (5120, len(agent.history))
+
+
 def test_context_usage_falls_back_after_history_changes() -> None:
     from mini_agent import TokenUsage
 
@@ -339,3 +353,43 @@ def test_parallel_tool_calls_honor_cancel_token() -> None:
     # 被中断时也要给所有调用补上占位结果，历史保持可继续使用。
     tool_messages = [m for m in agent.history if m.type == "tool"]
     assert [m.tool_call_id for m in tool_messages] == ["c1", "c2"]
+
+
+def test_exception_during_turn_rolls_back_history() -> None:
+    """回合级事务：普通异常时把本回合追加的历史回滚，不留下残缺的半回合。"""
+
+    class _BoomModel:
+        def __call__(self, messages):
+            raise RuntimeError("boom")
+
+    agent = Agent(
+        model=_BoomModel(),
+        tools=default_registry(),
+        config=AgentConfig(system_prompt="test", context_window=1000),
+    )
+    before = list(agent.history)
+
+    with pytest.raises(RuntimeError):
+        agent.run("hello")
+
+    assert agent.history == before
+
+
+def test_exception_in_resume_rolls_back_history() -> None:
+    """resume / notify 的回合级事务边界同样生效。"""
+
+    class _BoomModel:
+        def __call__(self, messages):
+            raise RuntimeError("boom")
+
+    agent = Agent(
+        model=_BoomModel(),
+        tools=default_registry(),
+        config=AgentConfig(system_prompt="test", context_window=1000),
+    )
+    before = list(agent.history)
+
+    with pytest.raises(RuntimeError):
+        list(agent.notify("系统通知"))
+
+    assert agent.history == before

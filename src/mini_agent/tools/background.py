@@ -15,6 +15,7 @@ DEFAULT_TIMEOUT = 3600.0
 class BackgroundBashTool(Tool):
     """提交长命令后立即返回 task_id（不挂起回合）；完成时另起通知回合。"""
 
+    task_mode: ClassVar[str] = "notify"
     schedules_task: ClassVar[bool] = True
     name: str = "background_bash"
     description: str = (
@@ -59,6 +60,7 @@ class BackgroundBashTool(Tool):
 class BackgroundBashWaitTool(BackgroundBashTool):
     """挂起型变体：提交后挂起本回合，完成后用同一 tool_call_id 的 ToolResponse 续跑。"""
 
+    task_mode: ClassVar[str] = "resume"
     deferred: ClassVar[bool] = True
     schedules_task: ClassVar[bool] = False
     name: str = "background_bash_wait"

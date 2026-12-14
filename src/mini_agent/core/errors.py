@@ -7,3 +7,7 @@ class MiniAgentError(Exception):
 
 class ConfigError(MiniAgentError):
     """配置缺失或非法。"""
+
+
+class StaleSessionError(MiniAgentError):
+    """保存会话历史时发现 revision 已变（乐观并发校验失败）。"""

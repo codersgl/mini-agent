@@ -14,6 +14,7 @@ from typing import Any
 
 from ..core.config import home_dir, load_settings
 from ..core.errors import ConfigError
+from ..core.tasks import TaskQueue
 from ..storage import SqliteHistoryStore
 from ..tools.background import DEFAULT_TIMEOUT
 from ..tools.shell import (
@@ -31,7 +32,7 @@ class BackgroundTaskWorker:
 
     def __init__(
         self,
-        store: SqliteHistoryStore,
+        store: TaskQueue,
         *,
         worker_id: str | None = None,
         lease_seconds: float = 30.0,

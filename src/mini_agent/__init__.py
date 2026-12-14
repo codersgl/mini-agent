@@ -15,7 +15,7 @@ from .core.config import (
     load_settings,
     normalize_reasoning_effort,
 )
-from .core.errors import ConfigError, MiniAgentError
+from .core.errors import ConfigError, MiniAgentError, StaleSessionError
 from .core.events import (
     ReasoningDelta,
     RunEvent,
@@ -26,7 +26,16 @@ from .core.events import (
     ToolCallFinished,
     ToolCallStarted,
 )
-from .core.history import HistoryStore, InMemoryHistoryStore, SessionSummary, Workspace
+from .core.history import (
+    HistoryStore,
+    InMemoryHistoryStore,
+    SessionMetaStore,
+    SessionStore,
+    SessionSummary,
+    VersionedHistoryStore,
+    Workspace,
+    WorkspaceStore,
+)
 from .core.messages import (
     AssistantMessage,
     Context,
@@ -48,6 +57,7 @@ from .core.model import (
     TextChunk,
     ToolControlModel,
 )
+from .core.tasks import ContinuationStore, PendingMessageStore, TaskQueue
 from .core.tokens import ContextUsage, TokenUsage
 from .providers import OpenAICompatibleModel
 from .storage import SqliteHistoryStore
@@ -65,6 +75,7 @@ __all__ = [
     "ConfigError",
     "Context",
     "ContextUsage",
+    "ContinuationStore",
     "EchoTool",
     "HistoryStore",
     "ImageAttachment",
@@ -75,18 +86,23 @@ __all__ = [
     "ModelInfo",
     "NotificationMessage",
     "OpenAICompatibleModel",
+    "PendingMessageStore",
     "ProviderConfig",
     "ReasoningChunk",
     "ReasoningDelta",
     "ReasoningEffortModel",
     "RunEvent",
     "RunFinished",
+    "SessionMetaStore",
+    "SessionStore",
     "SessionSummary",
     "Settings",
     "SqliteHistoryStore",
+    "StaleSessionError",
     "StreamingChatModel",
     "SummaryMessage",
     "SystemMessage",
+    "TaskQueue",
     "TaskSubmitted",
     "TaskSuspended",
     "TextChunk",
@@ -100,7 +116,9 @@ __all__ = [
     "ToolRequest",
     "ToolResponse",
     "UserMessage",
+    "VersionedHistoryStore",
     "Workspace",
+    "WorkspaceStore",
     "build_agent",
     "default_registry",
     "load_settings",

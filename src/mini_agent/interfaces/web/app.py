@@ -418,8 +418,7 @@ def set_session_title(
 @router.post("/sessions/{session_id}/title", response_model=TitleInfo)
 def regenerate_session_title(session_id: str, request: Request) -> TitleInfo:
     manager = _manager(request)
-    session = manager.get(session_id)
-    with session.lock:
+    with manager.locked(session_id) as session:
         title = manager.regenerate_title(session_id, session.agent)
     if title is None:
         raise HTTPException(
@@ -432,10 +431,9 @@ def regenerate_session_title(session_id: str, request: Request) -> TitleInfo:
 @router.post("/sessions/{session_id}/messages", response_model=ChatResponse)
 def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatResponse:
     manager = _manager(request)
-    session = manager.get(session_id)
     attachments = _parse_attachments(body.images)
-    with session.lock:
-        if session.agent.has_unanswered_tool_requests():
+    with manager.locked(session_id) as session:
+        if manager.has_suspended_turn(session_id):
             position = _enqueue_while_suspended(
                 manager, session_id, body.message, attachments
             )
@@ -523,8 +521,7 @@ def update_session_settings(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     manager = _manager(request)
-    session = manager.get(session_id)
-    with session.lock:
+    with manager.locked(session_id) as session:
         if model_provided:
             _apply_model_change(session_id, body, manager, session)
         if effort_provided:
@@ -567,8 +564,7 @@ def _apply_model_change(
 @router.post("/sessions/{session_id}/compact", response_model=CompactResponse)
 def compact_session(session_id: str, request: Request) -> CompactResponse:
     manager = _manager(request)
-    session = manager.get(session_id)
-    with session.lock:
+    with manager.locked(session_id) as session:
         try:
             result = session.agent.compact()
         except MiniAgentError as exc:
@@ -601,7 +597,7 @@ def _sse_events(
     first_user_text: str | None = None
     try:
         # 生成（会持续改 history）用会话锁串行化，防止同会话并发写互相交错。
-        with session.lock:
+        with manager.locked(session_id):
             try:
                 for event in stream:
                     payload = event.to_dict()
@@ -704,7 +700,7 @@ def stream_message(
     manager = _manager(request)
     session = manager.get(session_id)
     attachments = _parse_attachments(body.images)
-    if session.agent.has_unanswered_tool_requests():
+    if manager.has_suspended_turn(session_id):
         position = _enqueue_while_suspended(
             manager, session_id, body.message, attachments
         )
@@ -774,7 +770,7 @@ def cancel_task(task_id: str, request: Request) -> dict[str, Any]:
 @router.post("/sessions/{session_id}/tasks/continue")
 def continue_session_tasks(session_id: str, request: Request) -> dict[str, Any]:
     """立即处理该会话已就绪的续跑项（正常由后台轮询线程自动做）。"""
-    count = _manager(request).process_task_continuations()
+    count = _manager(request).process_task_continuations(session_id=session_id)
     return {"processed": count}
 
 

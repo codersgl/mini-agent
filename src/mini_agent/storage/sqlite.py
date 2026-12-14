@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS session_history (
     messages TEXT NOT NULL,
     title TEXT,
     workspace_id TEXT,
+    revision INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -80,6 +81,13 @@ CREATE TABLE IF NOT EXISTS task_continuations (
     kind TEXT NOT NULL DEFAULT 'notify',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS pending_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    message TEXT NOT NULL,
+    attachments TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )
 """
 
@@ -113,6 +121,11 @@ class SqliteHistoryStore:
             conn.execute("ALTER TABLE session_history ADD COLUMN title TEXT")
         if "workspace_id" not in columns:
             conn.execute("ALTER TABLE session_history ADD COLUMN workspace_id TEXT")
+        if "revision" not in columns:
+            conn.execute(
+                "ALTER TABLE session_history "
+                "ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
+            )
         # 旧库的 task_continuations 没有 kind 列（notify=通知式, resume=挂起式）
         cont_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(task_continuations)")
@@ -140,14 +153,45 @@ class SqliteHistoryStore:
         with closing(self._connect()) as conn, conn:
             conn.execute(
                 """
-                INSERT INTO session_history (session_id, messages, updated_at)
-                VALUES (?, ?, CURRENT_TIMESTAMP)
+                INSERT INTO session_history
+                    (session_id, messages, revision, updated_at)
+                VALUES (?, ?, 1, CURRENT_TIMESTAMP)
                 ON CONFLICT(session_id) DO UPDATE SET
                     messages = excluded.messages,
+                    revision = session_history.revision + 1,
                     updated_at = CURRENT_TIMESTAMP
                 """,
                 (session_id, payload),
             )
+
+    def get_revision(self, session_id: str) -> int:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT revision FROM session_history WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def save_if_revision(
+        self, session_id: str, history: Sequence[Context], expected_revision: int
+    ) -> int | None:
+        """CAS：只在 revision 仍等于 expected 时覆盖写，返回新 revision。"""
+        payload = json.dumps(
+            [message.to_dict() for message in history], ensure_ascii=False
+        )
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                """
+                UPDATE session_history
+                   SET messages = ?, revision = revision + 1,
+                       updated_at = CURRENT_TIMESTAMP
+                 WHERE session_id = ? AND revision = ?
+                """,
+                (payload, session_id, expected_revision),
+            )
+        if cur.rowcount != 1:
+            return None
+        return expected_revision + 1
 
     def get_title(self, session_id: str) -> str | None:
         with closing(self._connect()) as conn:
@@ -544,6 +588,98 @@ class SqliteHistoryStore:
                 (session_id,),
             ).fetchone()
         return row is not None
+
+    def has_suspended_turn(self, session_id: str) -> bool:
+        """该会话是否有未完成的挂起型（kind=resume）续跑项。"""
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM task_continuations WHERE session_id = ? "
+                "AND kind = 'resume' AND state IN ('pending', 'resumed') LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return row is not None
+
+    # —— 挂起期间待发消息（落库队列，重启不丢）——
+
+    @staticmethod
+    def _pending_row(row: tuple[Any, ...]) -> dict[str, Any]:
+        return {
+            "id": row[0],
+            "session_id": row[1],
+            "message": row[2],
+            "attachments": json.loads(row[3] or "[]"),
+        }
+
+    def enqueue_pending_message(
+        self,
+        session_id: str,
+        message: str,
+        attachments: Sequence[dict[str, str]] = (),
+    ) -> int:
+        payload = json.dumps(list(attachments), ensure_ascii=False)
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "INSERT INTO pending_messages (session_id, message, attachments) "
+                "VALUES (?, ?, ?)",
+                (session_id, message, payload),
+            )
+            row = conn.execute(
+                "SELECT COUNT(*) FROM pending_messages WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def list_pending_messages(self, session_id: str) -> list[dict[str, Any]]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT id, session_id, message, attachments FROM pending_messages "
+                "WHERE session_id = ? ORDER BY id ASC",
+                (session_id,),
+            ).fetchall()
+        return [self._pending_row(row) for row in rows]
+
+    def count_pending_messages(self, session_id: str) -> int:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM pending_messages WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def claim_pending_message(self, session_id: str) -> dict[str, Any] | None:
+        with closing(self._connect()) as conn, conn:
+            row = conn.execute(
+                """
+                DELETE FROM pending_messages
+                 WHERE id = (
+                       SELECT id FROM pending_messages
+                        WHERE session_id = ? ORDER BY id ASC LIMIT 1
+                 )
+                RETURNING id, session_id, message, attachments
+                """,
+                (session_id,),
+            ).fetchone()
+        return self._pending_row(row) if row is not None else None
+
+    def restore_pending_message(self, item: dict[str, Any]) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO pending_messages "
+                "(id, session_id, message, attachments) VALUES (?, ?, ?, ?)",
+                (
+                    item["id"],
+                    item["session_id"],
+                    item["message"],
+                    json.dumps(item.get("attachments") or [], ensure_ascii=False),
+                ),
+            )
+
+    def delete_pending_messages(self, session_id: str) -> int:
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                "DELETE FROM pending_messages WHERE session_id = ?", (session_id,)
+            )
+        return cur.rowcount
 
     @staticmethod
     def _workspace_from_row(row: object) -> Workspace:

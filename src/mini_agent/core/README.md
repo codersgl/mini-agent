@@ -22,7 +22,8 @@
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `TaskSubmitted` / `TaskSuspended` / `RunFinished` |
 | `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()`、`TokenUsage` 与 `ContextUsage` |
-| `history.py` | `HistoryStore` 端口、`SessionSummary`、`InMemoryHistoryStore` |
+| `history.py` | `HistoryStore` 最小端口、`SessionMetaStore`、`WorkspaceStore`、`SessionStore` 组合端口、`SessionSummary`、`InMemoryHistoryStore` |
+| `tasks.py` | `TaskQueue` / `ContinuationStore` 端口（后台任务租约队列与续跑状态机） |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
 | `errors.py` | `MiniAgentError` / `ConfigError` |
 
@@ -39,12 +40,16 @@
   后台任务调度端口，由接口层注入（`Agent.set_deferred_task_port`）。core 不做 I/O，
   只通过该端口把 `background_bash`（提交即回执）与 `background_bash_wait`（挂起型）
   的调用登记成后台任务。
-- `HistoryStore.load(session_id)` / `save(session_id, history)`：覆盖式历史存储。
-  另含 `get_title` / `set_title` / `exists` / `list_sessions` 管理会话标题与列表，
-  以及 `background_tasks` / `task_continuations` 的入队、领取、租约、终态与续跑状态
-  方法（`create_background_task`、`claim_background_task`、`list_ready_continuations`、
-  `claim_task_continuation` 等，见 `history.py` 的 Protocol）。
-  核心只定义端口，内存实现也在本层。
+- `HistoryStore.load(session_id)` / `save(session_id, history)`：覆盖式历史存储
+  （最小核心端口）。会话元数据、工作区与后台任务各有窄端口：`SessionMetaStore`
+  （`get_title` / `set_title` / `exists` / `list_sessions` / `delete`）、
+  `WorkspaceStore`、`core.tasks.TaskQueue`（`create_background_task` /
+  `claim_background_task` / …）与 `ContinuationStore`（`list_ready_continuations` /
+  `claim_task_continuation` / …）、`PendingMessageStore`（挂起期待发消息，落 `pending_messages` 表）。
+  另有 `VersionedHistoryStore`（`get_revision` / `save_if_revision`）：乐观并发 CAS，
+  写前对 revision；不匹配则 `StaleSessionError`。
+  `SessionStore` 是过渡期给 `SessionManager` 用的
+  组合别名；调用方按需依赖窄端口。核心只定义端口，内存实现也在本层。
 
 ## 主循环语义
 
@@ -79,12 +84,12 @@
 
 ## 后台任务与通知回合
 
-- **提交即回执（通知型，主路径）**：`schedules_task=True` 的工具（`background_bash`）在
+- **提交即回执（通知型，主路径）**：`task_mode="notify"` 的工具（`background_bash`）在
   `_handle_tool_requests` 里经 `DeferredTaskPort.schedule` 登记后立即得到 `task_id`，
   yield `TaskSubmitted` 并补一条 `ToolResponse` 回执（`Tool.submitted_ack(task_id)`），
   本回合照常继续。任务到终态后由接口层把 `NotificationMessage` 追加进历史并调用
   `Agent.notify(content)`——**不追加 UserMessage**，直接从模型调用开始新回合。
-- **挂起型（`background_bash_wait`，可选变体）**：`deferred=True` 的工具调用不填
+- **挂起型（`background_bash_wait`，可选变体）**：`task_mode="resume"` 的工具调用不填
   `ToolResponse`，yield `TaskSuspended(task_id, tool_call_id)` 结束本回合；
   `Agent.resume(tool_call_id, content)` 用同 `tool_call_id` 补 `ToolResponse`，
   从 `_unanswered_tool_requests()` 找到尚未应答的调用后继续主循环。

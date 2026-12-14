@@ -9,9 +9,10 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from .messages import Context
+from .tasks import ContinuationStore, PendingMessageStore, TaskQueue
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,12 @@ class Workspace:
 
 @runtime_checkable
 class HistoryStore(Protocol):
-    """会话历史与元数据的读写端口，可替换为文件、数据库或远程服务。"""
+    """会话历史的最小读写端口（可替换为文件、数据库或远程服务）。
+
+    只包含 ``load`` / ``save``。会话元数据、工作区与后台任务分别由
+    ``SessionMetaStore`` / ``WorkspaceStore`` 与 ``core.tasks`` 的
+    ``TaskQueue`` / ``ContinuationStore`` 承载——调用方按需依赖窄端口。
+    """
 
     def load(self, session_id: str) -> list[Context]:
         """返回会话历史；会话不存在时返回空列表。"""
@@ -46,6 +52,30 @@ class HistoryStore(Protocol):
     def save(self, session_id: str, history: Sequence[Context]) -> None:
         """覆盖写入会话历史。"""
         ...
+
+
+@runtime_checkable
+class VersionedHistoryStore(Protocol):
+    """给历史存储加的可选 revision 端口（乐观并发 CAS 用）。
+
+    ``save`` 每次成功都会把 revision 加一；``save_if_revision`` 只在当前
+    revision 等于 expected 时写入，否则返回 None（说明别的写者先改了）。
+    """
+
+    def get_revision(self, session_id: str) -> int:
+        """返回当前 revision（还没有会话时为 0）。"""
+        ...
+
+    def save_if_revision(
+        self, session_id: str, history: Sequence[Context], expected_revision: int
+    ) -> int | None:
+        """CAS：revision 匹配才覆盖写，返回新 revision；不匹配返回 None。"""
+        ...
+
+
+@runtime_checkable
+class SessionMetaStore(Protocol):
+    """会话元数据端口：标题、存在性、列表与删除。"""
 
     def get_title(self, session_id: str) -> str | None:
         """返回会话标题；未命名或会话不存在时返回 None。"""
@@ -67,7 +97,11 @@ class HistoryStore(Protocol):
         """删除会话的历史与元数据；会话不存在时为无操作。"""
         ...
 
-    # —— 工作区（会话分组 + 工具根目录）——
+
+@runtime_checkable
+class WorkspaceStore(Protocol):
+    """工作区端口：会话分组 + 工具根目录。"""
+
     def list_workspaces(self) -> list[Workspace]:
         """按创建顺序列出所有工作区。"""
         ...
@@ -96,88 +130,22 @@ class HistoryStore(Protocol):
         """设置会话所属工作区（不影响已存历史）。"""
         ...
 
-    # —— 后台任务（background_tasks / task_continuations）——
-    def create_background_task(
-        self,
-        *,
-        task_id: str,
-        session_id: str,
-        tool_call_id: str,
-        command: str,
-        cwd: str = "",
-        timeout: float | None = None,
-        kind: str = "notify",
-    ) -> None:
-        """登记一个 queued 任务及其 pending 续跑项（kind: notify | resume）。"""
-        ...
 
-    def get_background_task(self, task_id: str) -> dict[str, Any] | None:
-        """按 task_id 取任务；不存在时返回 None。"""
-        ...
+@runtime_checkable
+class SessionStore(
+    HistoryStore,
+    SessionMetaStore,
+    WorkspaceStore,
+    TaskQueue,
+    ContinuationStore,
+    PendingMessageStore,
+    VersionedHistoryStore,
+    Protocol,
+):
+    """组合端口：``SessionManager`` 目前需要的全部存储能力（过渡期别名）。
 
-    def list_background_tasks(
-        self, session_id: str | None = None
-    ) -> list[dict[str, Any]]:
-        """列出某会话（或全部）的后台任务。"""
-        ...
-
-    def claim_background_task(
-        self, worker_id: str, lease_seconds: float = 30.0
-    ) -> dict[str, Any] | None:
-        """原子领取一条 queued 任务：置 running、attempt+1 并写租约。"""
-        ...
-
-    def renew_background_task_lease(
-        self, task_id: str, worker_id: str, lease_seconds: float = 30.0
-    ) -> bool:
-        """续租；只有任务仍由该 worker 运行时成功。"""
-        ...
-
-    def finish_background_task(
-        self,
-        task_id: str,
-        *,
-        status: str,
-        exit_code: int | None = None,
-        output_path: str | None = None,
-        output_preview: str | None = None,
-    ) -> bool:
-        """把任务写到终态（已 cancelled 的不可覆盖）。"""
-        ...
-
-    def cancel_background_task(self, task_id: str) -> bool:
-        """把 queued/running 任务标为 cancelled。"""
-        ...
-
-    def requeue_expired_background_tasks(self, max_attempts: int = 3) -> list[str]:
-        """租约过期的 running 任务：未超重试上限的重新入队，否则判 failed。"""
-        ...
-
-    def list_task_continuations(
-        self, *, session_id: str | None = None, state: str | None = None
-    ) -> list[dict[str, Any]]:
-        """列出续跑项（可按 session / state 过滤）。"""
-        ...
-
-    def list_ready_continuations(self) -> list[dict[str, Any]]:
-        """state=pending 且任务已到终态的续跑项（附带任务终态信息与 kind）。"""
-        ...
-
-    def claim_task_continuation(self, task_id: str) -> bool:
-        """CAS：把续跑项从 pending 抢到 resumed。"""
-        ...
-
-    def set_task_continuation_state(self, task_id: str, state: str) -> None:
-        """设置续跑项状态（resumed / continued / pending）。"""
-        ...
-
-    def reset_resumed_continuations(self) -> int:
-        """启动对账：把上次未跑完的 resumed 续跑项重置回 pending。"""
-        ...
-
-    def has_pending_continuation(self, session_id: str) -> bool:
-        """该会话是否有等待 / 正在续跑的后台任务回合。"""
-        ...
+    新代码应按需依赖上面的窄端口，不要依赖这个组合类型。
+    """
 
 
 class InMemoryHistoryStore:
@@ -190,12 +158,27 @@ class InMemoryHistoryStore:
         self._session_workspace: dict[str, str] = {}
         self._tasks: dict[str, dict] = {}
         self._continuations: dict[str, dict] = {}
+        self._pending_messages: dict[str, list[dict]] = {}
+        self._pending_seq = 0
+        self._revisions: dict[str, int] = {}
 
     def load(self, session_id: str) -> list[Context]:
         return list(self._sessions.get(session_id, []))
 
     def save(self, session_id: str, history: Sequence[Context]) -> None:
         self._sessions[session_id] = list(history)
+        self._revisions[session_id] = self._revisions.get(session_id, 0) + 1
+
+    def get_revision(self, session_id: str) -> int:
+        return self._revisions.get(session_id, 0)
+
+    def save_if_revision(
+        self, session_id: str, history: Sequence[Context], expected_revision: int
+    ) -> int | None:
+        if self.get_revision(session_id) != expected_revision:
+            return None
+        self.save(session_id, history)
+        return self.get_revision(session_id)
 
     def get_title(self, session_id: str) -> str | None:
         return self._titles.get(session_id)
@@ -224,6 +207,7 @@ class InMemoryHistoryStore:
         self._sessions.pop(session_id, None)
         self._titles.pop(session_id, None)
         self._session_workspace.pop(session_id, None)
+        self._revisions.pop(session_id, None)
 
     def list_workspaces(self) -> list[Workspace]:
         return list(self._workspaces.values())
@@ -432,3 +416,50 @@ class InMemoryHistoryStore:
             cont["session_id"] == session_id and cont["state"] in ("pending", "resumed")
             for cont in self._continuations.values()
         )
+
+    def has_suspended_turn(self, session_id: str) -> bool:
+        return any(
+            cont["session_id"] == session_id
+            and cont.get("kind") == "resume"
+            and cont["state"] in ("pending", "resumed")
+            for cont in self._continuations.values()
+        )
+
+    # —— 挂起期间待发消息（落库队列的内存实现）——
+
+    def enqueue_pending_message(
+        self,
+        session_id: str,
+        message: str,
+        attachments: Sequence[dict[str, str]] = (),
+    ) -> int:
+        self._pending_seq += 1
+        queue = self._pending_messages.setdefault(session_id, [])
+        queue.append(
+            {
+                "id": self._pending_seq,
+                "session_id": session_id,
+                "message": message,
+                "attachments": [dict(item) for item in attachments],
+            }
+        )
+        return len(queue)
+
+    def list_pending_messages(self, session_id: str) -> list[dict]:
+        return [dict(item) for item in self._pending_messages.get(session_id, [])]
+
+    def count_pending_messages(self, session_id: str) -> int:
+        return len(self._pending_messages.get(session_id, []))
+
+    def claim_pending_message(self, session_id: str) -> dict | None:
+        queue = self._pending_messages.get(session_id) or []
+        if not queue:
+            return None
+        return queue.pop(0)
+
+    def restore_pending_message(self, item: dict) -> None:
+        queue = self._pending_messages.setdefault(item["session_id"], [])
+        queue.insert(0, item)
+
+    def delete_pending_messages(self, session_id: str) -> int:
+        return len(self._pending_messages.pop(session_id, []))

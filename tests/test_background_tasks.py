@@ -514,3 +514,170 @@ def test_web_task_endpoints_require_token(tmp_path: Path) -> None:
 
     client.headers["Authorization"] = "Bearer t"
     assert client.get("/tasks/nope").status_code == 404
+
+
+def test_process_task_continuations_can_scope_to_session(tmp_path: Path) -> None:
+    """process_task_continuations(session_id=...) 只处理指定会话的续跑项。"""
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.save("s1", [])
+    store.save("s2", [])
+    for task_id, session_id in (("t1", "s1"), ("t2", "s2")):
+        store.create_background_task(
+            task_id=task_id,
+            session_id=session_id,
+            tool_call_id=f"call-{session_id}",
+            command="echo hi",
+            cwd=str(tmp_path),
+            timeout=30,
+        )
+        store.finish_background_task(task_id, status="succeeded", exit_code=0)
+    model = ScriptedModel(AssistantMessage(content="s1 续跑完成"))
+
+    def factory(**kwargs):
+        return Agent(
+            model=model,
+            tools=default_registry(),
+            config=AgentConfig(system_prompt="test", context_window=1000),
+            history=kwargs.get("history"),
+        )
+
+    manager = SessionManager(store=store, factory=factory)
+    assert manager.process_task_continuations(session_id="s1") == 1
+
+    states = {
+        row["task_id"]: row["state"]
+        for row in store.list_task_continuations(session_id="s1")
+    }
+    assert states == {"t1": "continued"}
+    s2_state = store.list_task_continuations(session_id="s2")[0]["state"]
+    assert s2_state == "pending"
+
+
+def test_web_continue_endpoint_is_scoped_to_path_session(tmp_path: Path) -> None:
+    TestClient = pytest.importorskip("fastapi.testclient").TestClient
+
+    from mini_agent.interfaces.web import SecurityConfig, create_app
+
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.save("s1", [])
+    store.save("s2", [])
+    for task_id, session_id in (("t1", "s1"), ("t2", "s2")):
+        store.create_background_task(
+            task_id=task_id,
+            session_id=session_id,
+            tool_call_id=f"call-{session_id}",
+            command="echo hi",
+            cwd=str(tmp_path),
+            timeout=30,
+        )
+        store.finish_background_task(task_id, status="succeeded", exit_code=0)
+    model = ScriptedModel(AssistantMessage(content="s1 续跑完成"))
+
+    def factory(**kwargs):
+        return Agent(
+            model=model,
+            tools=default_registry(),
+            config=AgentConfig(system_prompt="test", context_window=1000),
+            history=kwargs.get("history"),
+        )
+
+    manager = SessionManager(store=store, factory=factory)
+    client = TestClient(
+        create_app(manager, static_dir=None, security=SecurityConfig(token="t"))
+    )
+    client.headers["Authorization"] = "Bearer t"
+
+    response = client.post("/sessions/s1/tasks/continue")
+    assert response.status_code == 200
+    assert response.json() == {"processed": 1}
+    assert store.list_task_continuations(session_id="s1")[0]["state"] == "continued"
+    assert store.list_task_continuations(session_id="s2")[0]["state"] == "pending"
+
+
+def test_delete_session_clears_queued_messages(tmp_path: Path) -> None:
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.save("s1", [])
+    manager = SessionManager(store=store)
+    manager.queue_message("s1", "hi")
+    assert manager.queued_message_count("s1") == 1
+
+    assert manager.delete("s1") is True
+    assert manager.queued_message_count("s1") == 0
+
+
+def test_delete_workspace_clears_queued_messages(tmp_path: Path) -> None:
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    manager = SessionManager(store=store, default_workspace_root=tmp_path)
+    workspace = manager.create_workspace("w", tmp_path)
+    store.save("s1", [])
+    store.set_session_workspace("s1", workspace.id)
+    manager.queue_message("s1", "hi")
+    assert manager.queued_message_count("s1") == 1
+
+    assert manager.delete_workspace(workspace.id) is True
+    assert manager.queued_message_count("s1") == 0
+
+
+def test_queued_messages_survive_new_manager(tmp_path: Path) -> None:
+    """待发消息落库（pending_messages 表）：换一个 SessionManager/进程仍在。"""
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.save("s1", [])
+    manager = SessionManager(store=store)
+    assert manager.queue_message("s1", "hello") == 1
+    assert manager.queued_message_count("s1") == 1
+
+    reopened = SessionManager(store=SqliteHistoryStore(tmp_path / "sessions.db"))
+    assert reopened.queued_message_count("s1") == 1
+    assert [row["message"] for row in reopened.store.list_pending_messages("s1")] == [
+        "hello"
+    ]
+
+
+def test_task_tools_expose_unified_task_mode() -> None:
+    from mini_agent.tools.background import (
+        BackgroundBashTool,
+        BackgroundBashWaitTool,
+    )
+
+    assert BackgroundBashTool().task_mode == "notify"
+    assert BackgroundBashWaitTool().task_mode == "resume"
+
+
+def test_agent_accepts_task_mode_only_tool() -> None:
+    """只声明 task_mode（不声明旧的双 ClassVar）的工具也能走统一的调度路径。"""
+    from dataclasses import dataclass
+    from typing import ClassVar
+
+    from mini_agent import Tool
+
+    @dataclass(kw_only=True)
+    class _ModeOnlyTool(Tool):
+        task_mode: ClassVar[str] = "notify"
+        name: str = "mode_only"
+        description: str = "task_mode-only tool"
+
+        def __call__(self, params: dict) -> str:
+            raise RuntimeError("should be scheduled")
+
+    model = ScriptedModel(
+        AssistantMessage(
+            content="",
+            tool_calls=[
+                ToolRequest(id="c1", tool_name="mode_only", params={"x": 1})
+            ],
+        ),
+        AssistantMessage(content="ok"),
+    )
+    tools = default_registry()
+    tools.register(_ModeOnlyTool())
+    agent = Agent(
+        model=model,
+        tools=tools,
+        config=AgentConfig(system_prompt="test"),
+        deferred=FakePort(),
+    )
+
+    events = list(agent.run_stream("go"))
+
+    assert any(isinstance(e, TaskSubmitted) for e in events)
+    assert agent._task_mode("mode_only") == "notify"

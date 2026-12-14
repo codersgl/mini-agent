@@ -7,7 +7,11 @@ FastAPI 适配层：HTTP / SSE → `SessionManager` → `Agent`。默认只监�
 | 文件 | 职责 |
 | --- | --- |
 | `app.py` | `create_app()`：路由、SSE、静态前端挂载 |
-| `sessions.py` | `SessionManager`：`session_id` → `Agent` + 锁 |
+| `sessions.py` | `SessionManager`：薄 façade（委托下面四个服务） |
+| `session_registry.py` | `SessionRegistry`：`session_id` → `Session`（`Agent` + 锁）的进程内缓存 |
+| `workspace_service.py` | `WorkspaceService`：工作区 CRUD、根目录解析、目录浏览 |
+| `title_service.py` | `TitleService`：与会话解耦的标题生成 |
+| `continuation.py` | `ContinuationRunner`：挂起期间消息排队与后台任务续跑 |
 | `tasks.py` | 后台任务：`SessionTaskPort`（调度端口）、`continuation_content`、`start_continuation_loop`（续跑轮询线程） |
 | `__main__.py` | `mini-agent-web` 启动入口（含续跑线程的启动） |
 
@@ -173,8 +177,9 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 - **挂起期间同会话的新消息排队**：会话有未应答的 tool_call 时，`POST /sessions/{id}/messages`
   返回 `queued=true` / `queue_position`，`.../messages/stream` 下发一条 `queued` 事件；
   不直接追加 `UserMessage`（否则会插到未应答的 `AssistantMessage.tool_calls` 之后，形成
-  非法消息序列、被 provider 400 拒绝）。续跑完成后 `process_task_continuations` 会把该会话
-  队列里的消息按到达顺序自动送入（`SessionManager.queue_message` / `_drain_queued_messages`）。
+  非法消息序列、被 provider 400 拒绝）。队列落 SQLite 的 `pending_messages` 表（重启不丢），
+  续跑完成后 `process_task_continuations` 会把该会话队列里的消息按到达顺序自动送入
+  （`SessionManager.queue_message` / `_drain_queued_messages`）。
 - 全量输出落 `~/.mini-agent/tasks/<task_id>.log`，`output_preview` 截断后进上下文。
   工作目录=会话工作区 root，权限、钩子、`shell_environment_policy` 与 `bash` 一致。
 - 非流式 `POST /messages` 响应含 `suspended` / `task_id`；SSE 增 `task_submitted` /

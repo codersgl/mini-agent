@@ -15,11 +15,13 @@ class Tool:
     # 是否配合 ``CancelToken`` 做即时中断（见 :class:`CancellableTool`）。
     # 用显式标记而非 isinstance 协议判定：Tool 都带 ``__call__``，结构化协议会误判。
     cancellable: ClassVar[bool] = False
-    # 是否为「挂起型」工具：调用它不会立刻返回结果，而是把回合挂起，任务完成后
-    # 再用同一个 tool_call_id 的 ToolResponse 续跑（由接口层注入的端口调度）。
+    # 后台任务工具的统一模式：None=普通工具；"notify"=提交即回执，任务完成后
+    # 另起通知回合把结果交回模型（不挂起当前回合）；"resume"=挂起型，完成任务
+    # 后用同一 tool_call_id 的 ToolResponse 续跑。新工具只需声明这一个 ClassVar。
+    task_mode: ClassVar[str | None] = None
+    # 兼容旧写法（与 task_mode 等价）：deferred 即 task_mode == "resume"，
+    # schedules_task 即 task_mode == "notify"。新代码请用 task_mode。
     deferred: ClassVar[bool] = False
-    # 是否为「提交后台任务」工具：立刻返回 ack（task_id），任务完成后另起
-    # 通知回合（NotificationMessage）把结果交回模型，不挂起当前回合。
     schedules_task: ClassVar[bool] = False
 
     name: str
