@@ -16,9 +16,11 @@ web/
 │   ├── katex/          # KaTeX 0.16.11：数学公式（含字体与 LICENSE）
 │   └── highlight/      # highlight.js 11.10.0：代码语法高亮（含 LICENSE）
 ├── tests/
-│   ├── markdown.test.js # Markdown 渲染器单元测试（node:test）
+│   ├── markdown.test.js  # Markdown 渲染器单元测试（node:test）
+│   ├── slash.test.js     # 斜杠命令解析的单元测试
 │   ├── tools.test.js     # 工具调用摘要的单元测试
-│   └── utils.test.js    # 纯函数单元测试
+│   ├── utils.test.js     # 纯函数单元测试
+│   └── viewState.test.js # 切换会话时视图/输入区状态推导的单元测试
 ├── css/
 │   ├── base.css        # 设计变量、暗色主题、reset、整体网格
 │   ├── sidebar.css     # 侧栏、页脚状态与通用图标按钮
@@ -35,6 +37,7 @@ web/
     ├── main.js         # 入口：初始化并启动会话恢复
     ├── core/           # 与业务无关的基础设施
     │   ├── api.js      # fetch 封装与错误提取
+    │   ├── auth.js     # 从启动地址自举一次性 token，附 Bearer 头
     │   ├── config.js   # 存储键、思考强度选项、欢迎页示例、头像 SVG
     │   ├── dom.js      # 页面节点集中查询
     │   ├── slash.js    # 斜杠命令定义与纯解析函数

@@ -9,6 +9,9 @@ wheels/
 # Tooling caches
 .ruff_cache/
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Node tooling (frontend tests / lint)
 node_modules/
