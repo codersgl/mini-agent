@@ -1,0 +1,83 @@
+name: Publish
+
+# 打 tag（如 v0.1.0）时触发发布：先构建并自检，再发布到 PyPI。
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, test & verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      # 发布前再跑一遍，避免把未通过测试的 tag 发出去。
+      - name: Sync dependencies
+        run: uv sync --extra web --extra dev
+
+      - name: Tests (pytest)
+        run: uv run pytest -q
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      # wheel 需自带零构建前端与默认配置（见 pyproject.toml 的 force-include），
+      # 打包遗漏会让 `pip install` 后无法启动，发布前强制校验。
+      - name: Verify wheel bundles frontend and default config
+        run: |
+          python3 - <<'PY'
+          import glob, sys, zipfile
+
+          wheel = sorted(glob.glob("dist/*.whl"))[-1]
+          names = zipfile.ZipFile(wheel).namelist()
+          checks = [
+              ("interfaces/web/static/index.html",
+               any(n.endswith("interfaces/web/static/index.html") for n in names)),
+              ("default_config.toml",
+               any(n.endswith("default_config.toml") for n in names)),
+          ]
+          for label, ok in checks:
+              print(f"{'OK  ' if ok else 'MISS'} {label}")
+          if not all(ok for _, ok in checks):
+              sys.exit("wheel is missing required bundled assets")
+          print(f"verified {wheel}")
+          PY
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    # Trusted Publishing：在 PyPI 项目里配置该 environment（默认名 pypi）与仓库/workflow 的
+    # 可信发布者后，无需任何 PyPI token 即可用 OIDC 发布。
+    environment:
+      name: pypi
+      url: https://pypi.org/p/mini-agent
+    permissions:
+      id-token: write # 供 Trusted Publishing 换取短期 OIDC 令牌
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
