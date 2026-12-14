@@ -21,7 +21,6 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
 
 from ...core.cancel import Cancelled, CancelToken
 from ...core.config import load_settings, normalize_reasoning_effort
@@ -29,7 +28,27 @@ from ...core.errors import ConfigError, MiniAgentError
 from ...core.events import RunFinished, TaskSuspended
 from ...core.history import Workspace
 from ...core.messages import ImageAttachment
+from ...core.tasks import TurnQueue
 from ...storage import SqliteHistoryStore
+from .schemas import (
+    ChatRequest,
+    ChatResponse,
+    CompactResponse,
+    ContextInfo,
+    DirectoryEntryInfo,
+    DirectoryListingInfo,
+    ProviderInfo,
+    SessionInfo,
+    SessionSummaryInfo,
+    SettingsInfo,
+    SettingsUpdate,
+    TitleInfo,
+    TitleUpdate,
+    WorkspaceCreate,
+    WorkspaceInfo,
+    WorkspaceUpdate,
+    _parse_attachments,
+)
 from .security import SecurityConfig, SecurityMiddleware
 from .sessions import Session, SessionManager
 
@@ -56,149 +75,6 @@ class _NoCacheStaticFiles(StaticFiles):
         response.headers["Cache-Control"] = "no-cache"
         return response
 
-
-class ImageAttachmentRequest(BaseModel):
-    """一条随消息上传的图片（base64，无 data URL 前缀）。"""
-
-    media_type: str = "image/png"
-    data: str
-
-
-# 图片与文本的边界：限制张数、单张大小与允许的 MIME，避免内存被撑爆。
-MAX_IMAGES = 4
-MAX_IMAGE_BYTES = 3_000_000
-ALLOWED_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
-
-
-class ChatRequest(BaseModel):
-    # 单条消息上限，避免超大输入撑爆内存 / 上下文。允许为空——只要带有图片。
-    message: str = Field(default="", max_length=100_000)
-    images: list[ImageAttachmentRequest] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def _require_text_or_image(self) -> ChatRequest:
-        if not self.message.strip() and not self.images:
-            raise ValueError("消息内容不能为空")
-        return self
-
-
-def _parse_attachments(images: list[ImageAttachmentRequest]) -> list[ImageAttachment]:
-    """校验并转换请求里的图片；非法时抛 400。"""
-    if len(images) > MAX_IMAGES:
-        raise HTTPException(status_code=400, detail=f"最多支持 {MAX_IMAGES} 张图片")
-    attachments: list[ImageAttachment] = []
-    for image in images:
-        media_type = image.media_type.strip().lower()
-        if media_type not in ALLOWED_IMAGE_TYPES:
-            raise HTTPException(
-                status_code=400, detail=f"不支持的图片类型: {image.media_type}"
-            )
-        if not image.data:
-            continue
-        # base64 长度约为原始字节的 4/3，据此估算真实大小。
-        if len(image.data) * 3 // 4 > MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=400, detail="单张图片过大")
-        attachments.append(ImageAttachment(media_type=media_type, data=image.data))
-    return attachments
-
-
-class SessionInfo(BaseModel):
-    session_id: str
-    title: str | None = None
-    workspace_id: str | None = None
-
-
-class SessionSummaryInfo(BaseModel):
-    session_id: str
-    title: str | None = None
-    updated_at: str | None = None
-    workspace_id: str | None = None
-
-
-class WorkspaceInfo(BaseModel):
-    id: str
-    name: str
-    root: str
-    created_at: str | None = None
-    updated_at: str | None = None
-
-
-class WorkspaceCreate(BaseModel):
-    name: str = Field(default="", max_length=120)
-    root: str = Field(min_length=1, max_length=4096)
-
-
-class WorkspaceUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-
-
-class DirectoryEntryInfo(BaseModel):
-    name: str
-    path: str
-
-
-class DirectoryListingInfo(BaseModel):
-    path: str
-    parent: str | None = None
-    entries: list[DirectoryEntryInfo] = Field(default_factory=list)
-    roots: list[DirectoryEntryInfo] = Field(default_factory=list)
-    truncated: bool = False
-
-
-class TitleInfo(BaseModel):
-    session_id: str
-    title: str | None = None
-
-
-class TitleUpdate(BaseModel):
-    title: str
-
-
-class ContextInfo(BaseModel):
-    tokens: int
-    limit: int
-    percent: float
-
-
-class ProviderInfo(BaseModel):
-    name: str
-    base_url: str | None = None
-    has_key: bool = False
-
-
-class SettingsInfo(BaseModel):
-    reasoning_effort: str | None
-    context_window: int
-    model: str
-    provider: str
-    available_providers: list[ProviderInfo] = Field(default_factory=list)
-
-
-class SettingsUpdate(BaseModel):
-    reasoning_effort: str | None = None
-    model: str | None = None
-    provider: str | None = None
-
-
-class ChatResponse(BaseModel):
-    content: str
-    messages: list[dict[str, Any]]
-    usage: ContextInfo
-    title: str | None = None
-    suspended: bool = False
-    task_id: str | None = None
-    # 挂起型回合期间收到的消息会排队，等续跑完成后自动送出。
-    queued: bool = False
-    queue_position: int | None = None
-
-
-class CompactResponse(BaseModel):
-    compacted: bool
-    summarized_turns: int
-    kept_turns: int
-    before: ContextInfo
-    after: ContextInfo
-    messages: list[dict[str, Any]]
 
 
 class _AutoStatic:
@@ -611,6 +487,14 @@ def _sse_events(
                         )
                         title_pending = pending
                         payload["title_pending"] = pending
+                    if payload.get("type") == "task_suspended" and isinstance(
+                        manager.store, TurnQueue
+                    ):
+                        manager.store.set_session_state(
+                            session_id,
+                            "suspended",
+                            awaiting_tool_call_id=payload.get("tool_call_id"),
+                        )
                     yield _sse(payload)
                     # 客户端已断开时尽快收尾，释放会话锁并落盘已产生的部分。
                     if cancel is not None and cancel.is_cancelled():
@@ -770,7 +654,8 @@ def cancel_task(task_id: str, request: Request) -> dict[str, Any]:
 @router.post("/sessions/{session_id}/tasks/continue")
 def continue_session_tasks(session_id: str, request: Request) -> dict[str, Any]:
     """立即处理该会话已就绪的续跑项（正常由后台轮询线程自动做）。"""
-    count = _manager(request).process_task_continuations(session_id=session_id)
+    manager = _manager(request)
+    count = manager.turn_scheduler.run_once(session_id=session_id)
     return {"processed": count}
 
 

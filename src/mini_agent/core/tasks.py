@@ -132,6 +132,10 @@ class PendingMessageStore(Protocol):
         """该会话当前待发消息数。"""
         ...
 
+    def list_pending_message_sessions(self) -> list[str]:
+        """有 pending message 的会话 id 列表。"""
+        ...
+
     def claim_pending_message(self, session_id: str) -> dict[str, Any] | None:
         """原子取走该会话最早的一条待发消息；没有则返回 None。"""
         ...
@@ -143,3 +147,68 @@ class PendingMessageStore(Protocol):
     def delete_pending_messages(self, session_id: str) -> int:
         """删除该会话所有待发消息，返回删除条数。"""
         ...
+
+
+@runtime_checkable
+class TurnQueue(Protocol):
+    """per-session turn mailbox 端口（``session_turns`` / ``session_state``）。
+
+    调度的最小单位是一次会话 turn（user / notify / resume）；``session_state.phase``
+    为 idle / running / suspended，suspended 时只放行匹配的 resume。
+    """
+
+    def enqueue_session_turn(
+        self,
+        session_id: str,
+        kind: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        turn_id: str | None = None,
+    ) -> str: ...
+
+    def get_session_turn(self, turn_id: str) -> dict[str, Any] | None: ...
+
+    def list_session_turns(
+        self, session_id: str | None = None, state: str | None = None
+    ) -> list[dict[str, Any]]: ...
+
+    def list_session_turn_sessions(self) -> list[str]: ...
+
+    def get_session_turn_head(self, session_id: str) -> dict[str, Any] | None: ...
+
+    def get_session_state(self, session_id: str) -> dict[str, Any]: ...
+
+    def set_session_state(
+        self,
+        session_id: str,
+        phase: str,
+        *,
+        active_turn_id: str | None = None,
+        awaiting_tool_call_id: str | None = None,
+    ) -> None: ...
+
+    def claim_session_turn(
+        self, turn_id: str, worker_id: str, lease_seconds: float = 30.0
+    ) -> bool: ...
+
+    def set_session_turn_state(
+        self,
+        turn_id: str,
+        state: str,
+        *,
+        error: str | None = None,
+        retry_delay_seconds: float | None = None,
+    ) -> None: ...
+
+    def commit_session_turn(
+        self,
+        session_id: str,
+        turn_id: str,
+        history: Sequence[Any],
+        *,
+        expected_revision: int,
+        phase: str,
+        awaiting_tool_call_id: str | None = None,
+    ) -> bool: ...
+
+    def requeue_expired_session_turns(self, max_attempts: int = 5) -> list[str]: ...

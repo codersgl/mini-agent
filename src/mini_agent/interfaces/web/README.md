@@ -7,12 +7,14 @@ FastAPI 适配层：HTTP / SSE → `SessionManager` → `Agent`。默认只监�
 | 文件 | 职责 |
 | --- | --- |
 | `app.py` | `create_app()`：路由、SSE、静态前端挂载 |
+| `schemas.py` | 请求/响应 Pydantic 模型与图片附件校验（从 `app.py` 拆出） |
 | `sessions.py` | `SessionManager`：薄 façade（委托下面四个服务） |
 | `session_registry.py` | `SessionRegistry`：`session_id` → `Session`（`Agent` + 锁）的进程内缓存 |
 | `workspace_service.py` | `WorkspaceService`：工作区 CRUD、根目录解析、目录浏览 |
 | `title_service.py` | `TitleService`：与会话解耦的标题生成 |
-| `continuation.py` | `ContinuationRunner`：挂起期间消息排队与后台任务续跑 |
-| `tasks.py` | 后台任务：`SessionTaskPort`（调度端口）、`continuation_content`、`start_continuation_loop`（续跑轮询线程） |
+| `continuation.py` | `ContinuationRunner`：挂起期间消息排队与后台任务续跑（旧链路） |
+| `turn_scheduler.py` | `TurnScheduler`：per-session mailbox + 显式状态机（Phase 1，见 `docs/scheduling-rfc.md`） |
+| `tasks.py` | 后台任务：`SessionTaskPort`（调度端口）、`continuation_content`、`start_continuation_loop`（续跑轮询线程，走 `TurnScheduler`） |
 | `__main__.py` | `mini-agent-web` 启动入口（含续跑线程的启动） |
 
 ## 启动
@@ -119,14 +121,16 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 
 ## 会话模型
 
-- 每个 `session_id` 惰性创建一个 `Agent`，首次访问时从 `HistoryStore` 恢复历史。
-- 同一会话的**写**请求（生成、`compact`、`reset`、改设置、删标题等）用
-  `threading.Lock` 串行化，避免历史交错；**读**接口（`GET /messages`、`/context`、
-  `/settings`）不加该锁，而是基于 `agent.history` 的列表快照读取，因此生成进行中
-  也能立即返回，不会被整整一轮生成阻塞。会话表缓存在进程内，因此保持 **单 worker**
-  （`uvicorn` 默认值）。
+- 每个 `session_id` 惰性创建一个 `Agent`（`SessionRegistry.get`），首次访问时从存储恢复历史。
+- 同一会话的**写**请求（生成、`compact`、`reset`、改设置、删标题等）经
+  `SessionManager.locked(session_id)` 拿 `session.lock` 串行化，避免历史交错；**读**接口
+  （`GET /messages`、`/context`、`/settings`）不加该锁，而是基于 `agent.history` 的
+  列表快照读取，因此生成进行中也能立即返回，不会被整整一轮生成阻塞。会话表缓存在
+  进程内，因此保持 **单 worker**（`uvicorn` 默认值）。
 - 每个成功回合后 `manager.save()` 覆盖写入 `SqliteHistoryStore`（默认
-  `sessions.db`）。落盘在会话锁内完成。
+  `sessions.db`），并带 session 的 `revision` 做乐观并发 CAS（`VersionedHistoryStore.
+  save_if_revision`）：revision 不匹配说明别的写者先改了，抛 `StaleSessionError`。
+  落盘在会话锁内完成。
 - 会话自动命名：首个回合结束时，若尚无标题，根据首条用户消息生成一个简短标题并
   落盘；标题存在于 `session_history.title` 列，独立于消息，覆盖写历史不会清掉。
   标题通过 `ChatResponse.title`（非流式）或 `GET /sessions/{id}` 读回，也可通过
@@ -167,10 +171,12 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
   `kind` 为 `notify`（默认）或 `resume`。
 - `mini-agent-web` 启动时 `start_continuation_loop` 起守护线程，轮询
   `SessionManager.process_task_continuations()`：对 `list_ready_continuations()` 的
-  条目 `claim_task_continuation`（CAS pending→resumed）→ 拿 `session.lock` →
+  条目 `claim_task_continuation`（CAS pending→resumed）→ 经 `SessionRegistry.locked` 拿锁 →
   `kind=notify` 追加 `NotificationMessage` 并 `Agent.notify(text)` 起新回合（不追加
   user 消息）；`kind=resume` 用同一 `tool_call_id` 的 `ToolResponse` 调 `Agent.resume`
-  → `save` → 置 `continued`。启动时 `reset_resumed_continuations()` 做对账。
+  → `save` → 置 `continued`。启动时 `reset_resumed_continuations()` 做对账。同会话
+  仍有未应答的挂起型 tool_call 时，`kind=notify` 的续跑项先跳过（等该会话的
+  `resume` 续跑收尾），`Agent.notify` 也会拒绝这种调用。
 - `background_bash_wait` 为挂起型变体：`task_suspended` 事件后本回合结束；前端
   `pollTaskContinuation` 轮询 `GET /sessions/{id}/status` 的 `pending_continuation`，
   变为 false 后 `openSession` 重载。`task_submitted` 同样触发该轮询。
@@ -197,7 +203,8 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 ## 测试
 
 `tests/test_web.py` 通过注入 `SessionManager` 与假模型工厂避免真实请求；缺少
-`web` extra 时用 `importorskip` 自动跳过。
+`web` extra 时用 `importorskip` 自动跳过。`tests/test_web_services.py` 覆盖四个小服务
+的组合与委托；`tests/test_architecture.py` 强制分层依赖方向。
 
 ## 安全
 

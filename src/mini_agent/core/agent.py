@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
-from ..tools import ToolRegistry
 from .cancel import Cancelled, CancelToken
 from .config import AgentConfig, normalize_reasoning_effort
 from .errors import MiniAgentError
@@ -104,11 +103,33 @@ class DeferredTaskPort(Protocol):
     ) -> str: ...
 
 
+class ToolLike(Protocol):
+    """Agent 执行一次工具调用所需的最小形状（core 对工具的唯一依赖）。"""
+
+    name: str
+
+    def __call__(self, params: dict[str, Any]) -> str: ...
+
+    def submitted_ack(self, task_id: str) -> str: ...
+
+
+class ToolCatalog(Protocol):
+    """Agent 需要的最小工具目录端口。
+
+    core 只依赖这个结构化端口，不再 import ``tools.ToolRegistry`` 实现层；
+    ``tools.base.ToolRegistry`` 天然满足它（结构类型）。
+    """
+
+    def get(self, name: str) -> ToolLike | None: ...
+
+    def schemas(self) -> list[dict[str, Any]]: ...
+
+
 class Agent:
     def __init__(
         self,
         model: ChatModel,
-        tools: ToolRegistry,
+        tools: ToolCatalog,
         config: AgentConfig,
         history: Sequence[Context] | None = None,
         deferred: DeferredTaskPort | None = None,
@@ -591,6 +612,13 @@ class Agent:
         用于后台任务完成后把结果交回模型：由新回合的模型决定下一步，而不是
         要求原回合（早已结束）的 tool_call 配对。
         """
+        if self._unanswered_tool_requests():
+            # 与 run_stream 同一条约束：未应答的 tool_call 后面直接接
+            # NotificationMessage 是非法消息序列，provider 会 400。
+            raise MiniAgentError(
+                "该会话有尚未应答的工具调用（挂起的后台任务回合未结束），"
+                "请等待续跑完成后再发送消息。"
+            )
         before_len = len(self._history)
         snapshot = self._context_usage_snapshot
         self._history.append(NotificationMessage(content=content))

@@ -15,6 +15,7 @@ from mini_agent import (
     TaskSuspended,
     ToolRequest,
     ToolResponse,
+    UserMessage,
 )
 from mini_agent.core.events import RunFinished, TaskSubmitted, ToolCallStarted
 from mini_agent.core.messages import Context
@@ -590,8 +591,9 @@ def test_web_continue_endpoint_is_scoped_to_path_session(tmp_path: Path) -> None
     response = client.post("/sessions/s1/tasks/continue")
     assert response.status_code == 200
     assert response.json() == {"processed": 1}
-    assert store.list_task_continuations(session_id="s1")[0]["state"] == "continued"
-    assert store.list_task_continuations(session_id="s2")[0]["state"] == "pending"
+    assert store.list_task_continuations(session_id="s1")[0]["state"] == "migrated"
+    assert store.list_session_turns("s1")[0]["state"] == "done"
+    assert store.list_session_turns("s2")[0]["state"] == "queued"
 
 
 def test_delete_session_clears_queued_messages(tmp_path: Path) -> None:
@@ -681,3 +683,104 @@ def test_agent_accepts_task_mode_only_tool() -> None:
 
     assert any(isinstance(e, TaskSubmitted) for e in events)
     assert agent._task_mode("mode_only") == "notify"
+
+
+def test_process_task_continuations_defers_notify_while_turn_suspended(
+    tmp_path: Path,
+) -> None:
+    """同会话还有未应答的 tool_call 时，先把 resume 跑了，别让 notify 拼出非法序列。"""
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    # 手工还原一个 background_bash_wait 挂起回合：assistant 的 tool_call 还没被应答。
+    store.save(
+        "s1",
+        [
+            UserMessage(content="go"),
+            AssistantMessage(
+                content="",
+                tool_calls=[
+                    ToolRequest(
+                        id="call_wait",
+                        tool_name="background_bash_wait",
+                        params={"command": "echo hi"},
+                    )
+                ],
+            ),
+        ],
+    )
+    store.create_background_task(
+        task_id="task-notify",
+        session_id="s1",
+        tool_call_id="call_bg",
+        command="echo bg",
+        cwd=str(tmp_path),
+        timeout=30,
+        kind="notify",
+    )
+    store.create_background_task(
+        task_id="task-resume",
+        session_id="s1",
+        tool_call_id="call_wait",
+        command="echo hi",
+        cwd=str(tmp_path),
+        timeout=30,
+        kind="resume",
+    )
+    store.finish_background_task("task-notify", status="failed", exit_code=-15)
+    store.finish_background_task(
+        "task-resume", status="succeeded", exit_code=0, output_preview="hi"
+    )
+    model = ScriptedModel(
+        AssistantMessage(content="resume-ok"),
+        AssistantMessage(content="notify-ok"),
+    )
+
+    def factory(**kwargs):
+        return Agent(
+            model=model,
+            tools=default_registry(),
+            config=AgentConfig(system_prompt="test", context_window=1000),
+            history=kwargs.get("history"),
+        )
+
+    manager = SessionManager(store=store, factory=factory)
+    assert manager.process_task_continuations() == 1
+    states = {
+        row["task_id"]: row["state"]
+        for row in store.list_task_continuations(session_id="s1")
+    }
+    assert states == {"task-notify": "pending", "task-resume": "continued"}
+    assert len(model.calls) == 1  # notify 被跳过，只有 resume 真正调了模型
+    assert not manager.get("s1").agent.has_unanswered_tool_requests()
+    assert store.load("s1")[-1].content == "resume-ok"
+
+    # 挂起回合收尾之后，notify 才能轮到并正常完成。
+    assert manager.process_task_continuations() == 1
+    states = {
+        row["task_id"]: row["state"]
+        for row in store.list_task_continuations(session_id="s1")
+    }
+    assert states == {"task-notify": "continued", "task-resume": "continued"}
+    assert len(model.calls) == 2
+    assert store.load("s1")[-1].content == "notify-ok"
+
+
+def test_notify_rejects_new_turn_while_tool_call_unanswered() -> None:
+    """挂起型回合未续跑时不能直接 notify（否则历史序列非法）。"""
+    model = ScriptedModel(
+        AssistantMessage(
+            content="",
+            tool_calls=[
+                ToolRequest(
+                    id="call_1",
+                    tool_name="background_bash_wait",
+                    params={"command": "echo hi"},
+                )
+            ],
+        )
+    )
+    agent = _agent(model, FakePort())
+    list(agent.run_stream("run it"))
+    before = len(agent.history)
+    with pytest.raises(MiniAgentError):
+        list(agent.notify("系统通知"))
+    assert len(agent.history) == before

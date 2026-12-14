@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ConfigError
+from .paths import home_dir as home_dir  # 兼容旧引用；实现见 core/paths.py
 from .trust import get_trust
 
 DEFAULT_CONFIG_FILENAME = "config.toml"
@@ -21,16 +22,6 @@ DEFAULT_WEB_TIMEOUT = 20.0
 DEFAULT_WEB_COUNT = 5
 DEFAULT_WEB_MAX_CONTENT_CHARS = 20_000
 DEFAULT_WEB_MAX_FETCH_CHARS = 50_000
-
-
-def home_dir() -> Path:
-    """mini-agent 的用户级私有目录（会话库、用户级配置、钩子）。
-
-    默认 ``~/.mini-agent``；可用 ``MINI_AGENT_HOME`` 覆盖（测试与容器常用）。
-    该目录用于存放**不属于仓库**的用户数据，绝不该放进被审计的工作目录。
-    """
-    override = os.getenv("MINI_AGENT_HOME")
-    return Path(override).expanduser() if override else Path.home() / ".mini-agent"
 
 
 # 已知模型的上下文窗口（tokens），用于在未显式配置 ``context_window`` 时

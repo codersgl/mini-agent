@@ -451,6 +451,9 @@ class InMemoryHistoryStore:
     def count_pending_messages(self, session_id: str) -> int:
         return len(self._pending_messages.get(session_id, []))
 
+    def list_pending_message_sessions(self) -> list[str]:
+        return sorted(self._pending_messages)
+
     def claim_pending_message(self, session_id: str) -> dict | None:
         queue = self._pending_messages.get(session_id) or []
         if not queue:

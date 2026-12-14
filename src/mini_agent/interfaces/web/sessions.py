@@ -26,11 +26,13 @@ from ...core.errors import ConfigError
 from ...core.history import SessionStore, SessionSummary, Workspace
 from ...core.messages import ImageAttachment
 from ...core.model import ChatModel
+from ...core.tasks import TurnQueue
 from ...tools import ToolRegistry
 from .continuation import ContinuationRunner, QueuedMessage
 from .session_registry import Session, SessionRegistry
 from .tasks import SessionTaskPort
 from .title_service import TitleService
+from .turn_scheduler import TurnScheduler
 from .workspace_service import DirectoryEntry, DirectoryListing, WorkspaceService
 
 logger = logging.getLogger(__name__)
@@ -79,7 +81,13 @@ class SessionManager:
             task_port_factory=lambda session_id: SessionTaskPort(self, session_id),
         )
         self._continuations = ContinuationRunner(store, self._registry)
+        self._turn_scheduler = TurnScheduler(store, self._registry)
         self._titles = TitleService(store, settings=settings, title_model=title_model)
+
+    @property
+    def turn_scheduler(self) -> TurnScheduler:
+        """Phase 1 的 per-session turn 调度器（``start_continuation_loop`` 用）。"""
+        return self._turn_scheduler
 
     @property
     def settings(self) -> Settings | None:
@@ -111,11 +119,30 @@ class SessionManager:
 
     def has_pending_continuation(self, session_id: str) -> bool:
         """该会话是否有挂起的后台任务回合（等待完成 / 正在续跑）。"""
-        return self._continuations.has_pending_continuation(session_id)
+        if self._continuations.has_pending_continuation(session_id):
+            return True
+        # Phase 1：session_state/session_turns 是新调度器的事实源（旧表迁移后为
+        # migrated/pending 不再能代表）。用 ``TurnQueue`` 端口判定能力，不再试探属性。
+        if isinstance(self._store, TurnQueue):
+            if self._store.get_session_state(session_id).get("phase") in (
+                "running",
+                "suspended",
+            ):
+                return True
+            if any(
+                turn.get("state") == "queued"
+                for turn in self._store.list_session_turns(session_id)
+            ):
+                return True
+        return False
 
     def has_suspended_turn(self, session_id: str) -> bool:
         """该会话是否有未完成的挂起型（kind=resume）回合。"""
-        return self._continuations.has_suspended_turn(session_id)
+        if self._continuations.has_suspended_turn(session_id):
+            return True
+        if isinstance(self._store, TurnQueue):
+            return self._store.get_session_state(session_id).get("phase") == "suspended"
+        return False
 
     def queue_message(
         self,

@@ -70,11 +70,15 @@ def build_model(
     provider_name: str,
     model_name: str,
     tools: ToolRegistry,
+    *,
+    detect_window: bool = True,
 ) -> tuple[OpenAICompatibleModel, int]:
     """为指定 provider/model 构造模型适配器并解析上下文窗口。
 
     供运行期「切换模型」使用：校验 provider 存在且具备 API key，缺一即抛
     :class:`ConfigError`（接口层映射为 400），绝不回退到静默换用其它 provider。
+    ``detect_window=False`` 时跳过 ``/models`` 窗口探测（标题等不需要窗口的
+    辅助模型用，避免一次多余网络请求）。
     """
     provider = settings.available_providers.get(provider_name)
     if provider is None:
@@ -89,7 +93,11 @@ def build_model(
         config=ModelConfig(model_name=model_name, provider=provider),
         tools=tools,
     )
-    window = _context_window_for(settings, model, provider, model_name)
+    window = (
+        _context_window_for(settings, model, provider, model_name)
+        if detect_window
+        else settings.agent.context_window
+    )
     return model, window
 
 

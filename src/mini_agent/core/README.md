@@ -5,8 +5,8 @@
 
 ## 硬性约束
 
-- 只 import 标准库与 `core` 内部模块（`agent.py` 对 `..tools.ToolRegistry` 的
-  类型依赖是唯一例外，不得依赖具体工具实现），禁止第三方依赖。
+- 只 import 标准库与 `core` 内部模块，禁止第三方依赖；与工具的耦合只用
+  `agent.ToolCatalog` / `agent.ToolLike` 两个结构化 `Protocol`（不 import `tools` 实现层）。
 - 禁止 `print` / `input` / 日志输出；I/O 属于接口层。
 - 禁止模块级可变状态与 import 期的网络、文件副作用。
 - 公开数据结构用 `@dataclass(kw_only=True)`；文件以
@@ -22,13 +22,15 @@
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `TaskSubmitted` / `TaskSuspended` / `RunFinished` |
 | `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()`、`TokenUsage` 与 `ContextUsage` |
-| `history.py` | `HistoryStore` 最小端口、`SessionMetaStore`、`WorkspaceStore`、`SessionStore` 组合端口、`SessionSummary`、`InMemoryHistoryStore` |
-| `tasks.py` | `TaskQueue` / `ContinuationStore` 端口（后台任务租约队列与续跑状态机） |
+| `history.py` | `HistoryStore` 最小端口、`SessionMetaStore`、`WorkspaceStore`、`VersionedHistoryStore`、`SessionStore` 组合端口、`SessionSummary`、`InMemoryHistoryStore` |
+| `tasks.py` | `TaskQueue` / `ContinuationStore` / `PendingMessageStore` 端口（后台任务租约队列、续跑状态机、待发消息） |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
-| `errors.py` | `MiniAgentError` / `ConfigError` |
+| `errors.py` | `MiniAgentError` / `ConfigError` / `StaleSessionError` |
 
 ## 端口
 
+- `ToolCatalog.get(name)` / `schemas()` 与 `ToolLike`：Agent 需要的最小工具目录端口
+  （结构化 `Protocol`，`tools.base.ToolRegistry` 结构满足它），core 不 import `tools`。
 - `ChatModel.__call__(messages) -> AssistantMessage`：Agent 依赖的最小模型接口。
 - `StreamingChatModel.stream(messages) -> Iterator[ModelEvent]`：可选流式接口；
   `Agent.run_stream` 检测到实现时优先使用。
@@ -75,6 +77,11 @@
 - 无论成功失败，都写入 `ToolResponse` 并继续循环。
 - 中断（`Ctrl+C` 或生成器关闭）落在工具执行期间时，剩余调用会补写
   `INTERRUPTED_TOOL_RESULT` 占位结果，保证 `tool_calls` 与 `tool` 消息成对。
+
+回合级事务：`run` / `run_stream` / `resume` / `notify` 的整个回合都包在
+`Agent._guarded_events` 里；普通 `Exception` 会把本回合追加的历史与
+`_context_usage_snapshot` 回滚。`Cancelled` 是 `BaseException`，不进 `except Exception`，
+中断占位语义不变。
 
 ## 历史与恢复
 
@@ -128,8 +135,9 @@ provider 适配器会把 `reasoning_content` 回传给模型（DeepSeek 的要�
 - `Agent.context_usage()` 优先采用模型每次调用返回的真实用量（`TokenUsage` 的
   `prompt + completion`，约等于下一轮请求要发送的完整规模），仅在拿不到时退回
   `tokens.py` 的字符级启发式估算；估算只用于展示与判断，不参与计费。
-- 真实用量与「产生它时的历史长度」绑定，历史一旦变化（新增消息、压缩、重置）
-  即失效并回退到估算，避免显示陈旧数字。
+- 真实用量与「产生它时的历史长度」绑定（存成一个不可变 tuple
+  `_context_usage_snapshot`，一次赋值/读取，避免锁外读接口读到撕裂值），
+  历史一旦变化（新增消息、压缩、重置）即失效并回退到估算，避免显示陈旧数字。
 - 退回估算时会额外计入每次请求都会携带的工具 schema 开销，并让代码 / JSON
   中的标点符号按更接近真实分词的成本计，减少对代码类对话的严重低估。
 - 上下文窗口总量（`limit`）的解析优先级：显式 `context_window` 配置 >
@@ -158,4 +166,5 @@ summary / notification 仅带内容，未知 `type` 抛 `ValueError`。`SqliteHi
 ## 测试
 
 `tests/test_agent.py`、`test_model.py`、`test_stream.py`、`test_config.py`、
-`test_history.py` 覆盖主循环、端口、事件与配置；用假模型即可，不联网。
+`test_history.py` 覆盖主循环、端口、事件与配置；`test_store_ports.py` 是存储端口契约
+测试；`test_architecture.py` 强制分层依赖方向（AST 解析）。用假模型即可，不联网。

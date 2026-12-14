@@ -12,11 +12,10 @@ import json
 import os
 from pathlib import Path
 
+from .paths import home_dir
+
 
 def _trust_file() -> Path:
-    # 延迟导入，避免与 core.config 形成导入环。
-    from .config import home_dir
-
     return home_dir() / "trust.json"
 
 

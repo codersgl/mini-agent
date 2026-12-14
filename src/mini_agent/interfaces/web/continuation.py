@@ -41,6 +41,14 @@ class ContinuationRunner:
         """该会话是否有未完成的挂起型（kind=resume）回合（显式持久化状态）。"""
         return self._store.has_suspended_turn(session_id)
 
+    def _has_unanswered_tool_requests(self, session_id: str) -> bool:
+        """该会话的历史里是否还有未应答的 tool_call（挂起型回合未收尾）。
+
+        供 ``process_task_continuations`` 前置判断：有未应答调用时不能跑
+        通知型续跑（会拼出非法消息序列）。
+        """
+        return self._registry.get(session_id).agent.has_unanswered_tool_requests()
+
     # —— 挂起回合期间的用户消息排队 ——
 
     def queue_message(
@@ -119,6 +127,14 @@ class ContinuationRunner:
             if limit is not None and processed >= limit:
                 break
             task_id = item["task_id"]
+            if item.get("kind") != "resume" and self._has_unanswered_tool_requests(
+                item["session_id"]
+            ):
+                # 同会话还有未应答的挂起型 tool_call：先让 resume 续跑把这一轮
+                # 收尾。此时若走 notify，NotificationMessage 会插在
+                # assistant(tool_calls) 与它缺失的 ToolResponse 之间，provider
+                # 会以 400 拒绝（"must be followed by tool messages..."）。
+                continue
             if not self._store.claim_task_continuation(task_id):
                 continue
             try:

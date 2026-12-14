@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 import threading
 
+from ...bootstrap import build_model
 from ...core.agent import Agent, generate_title
 from ...core.config import Settings
 from ...core.errors import MiniAgentError
 from ...core.history import SessionStore
 from ...core.model import ChatModel
-from ...providers import OpenAICompatibleModel
 from ...tools import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -99,9 +99,14 @@ class TitleService:
         model: ChatModel | None = self._injected_title_model
         if model is None and self._settings is not None:
             try:
-                # 直接构造，跳过 /models 窗口探测（标题不需要窗口信息）。
-                model = OpenAICompatibleModel(
-                    config=self._settings.model, tools=ToolRegistry()
+                # 走组合根的 build_model：provider 校验与主模型同一条路径；
+                # detect_window=False 跳过 /models 窗口探测（标题不需要窗口信息）。
+                model, _ = build_model(
+                    self._settings,
+                    self._settings.model.provider.name,
+                    self._settings.model.model_name,
+                    ToolRegistry(),
+                    detect_window=False,
                 )
             except Exception:  # 构造失败则不生成标题
                 logger.exception("构造标题模型失败")

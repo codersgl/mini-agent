@@ -206,7 +206,7 @@ mini-agent/
 
 ```bash
 uv sync --extra dev --extra web
-uv run pytest -v          # 单元测试
+uv run pytest -v          # 单元测试（含 test_architecture.py 的分层依赖约束）
 uv run ruff check .       # 代码风格与常见缺陷检查
 ```
 

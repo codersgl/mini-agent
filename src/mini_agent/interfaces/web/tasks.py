@@ -74,18 +74,24 @@ def start_continuation_loop(manager: Any, *, interval: float = 0.5) -> threading
 
     同时先做一次启动对账：上次已抢到 resumed 但没跑完的续跑项回到 pending。
     返回一个 ``threading.Event``，置位即可停止。
+
+    调度统一走 :class:`~mini_agent.interfaces.web.turn_scheduler.TurnScheduler`
+    （``SessionManager.turn_scheduler``）：按会话显式状态机推进。
     """
     manager.store.reset_resumed_continuations()
+    scheduler = manager.turn_scheduler
     stop = threading.Event()
 
     def _loop() -> None:
         while not stop.wait(interval):
             try:
-                manager.process_task_continuations()
+                scheduler.run_once()
             except Exception:
                 logger.exception("处理后台任务续跑时出错")
 
     threading.Thread(
-        target=_loop, name="mini-agent-task-continuations", daemon=True
+        target=_loop,
+        name="mini-agent-turn-scheduler",
+        daemon=True,
     ).start()
     return stop

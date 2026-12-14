@@ -57,7 +57,7 @@ from .core.model import (
     TextChunk,
     ToolControlModel,
 )
-from .core.tasks import ContinuationStore, PendingMessageStore, TaskQueue
+from .core.tasks import ContinuationStore, PendingMessageStore, TaskQueue, TurnQueue
 from .core.tokens import ContextUsage, TokenUsage
 from .providers import OpenAICompatibleModel
 from .storage import SqliteHistoryStore
@@ -115,6 +115,7 @@ __all__ = [
     "ToolRegistry",
     "ToolRequest",
     "ToolResponse",
+    "TurnQueue",
     "UserMessage",
     "VersionedHistoryStore",
     "Workspace",
