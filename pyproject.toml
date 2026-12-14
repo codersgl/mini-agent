@@ -1,6 +1,6 @@
 [project]
 name = "mini-agent-toolkit"
-version = "0.3.0"
+version = "0.4.0"
 description = "A minimal tool-using LLM agent with pluggable interfaces"
 readme = "README.md"
 requires-python = ">=3.13"
