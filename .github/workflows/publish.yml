@@ -14,10 +14,25 @@ jobs:
     name: Build, test & verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      # 避免 tag 与包版本不一致导致发布错版本：要求 tag（去掉前缀 v）= pyproject.version。
+      - name: Verify tag matches package version
+        run: |
+          python3 - <<'PY'
+          import os, sys, tomllib
+
+          tag = os.environ["GITHUB_REF_NAME"]  # 例如 v0.1.0
+          version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          tag_version = tag[1:] if tag.startswith("v") else tag
+          print(f"tag={tag} -> {tag_version}, pyproject.version={version}")
+          if tag_version != version:
+              sys.exit(f"tag {tag} does not match pyproject version {version}")
+          print("OK: tag matches package version")
+          PY
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10
         with:
           python-version: "3.13"
           enable-cache: true
@@ -55,7 +70,7 @@ jobs:
           PY
 
       - name: Upload distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -74,7 +89,7 @@ jobs:
       id-token: write # 供 Trusted Publishing 换取短期 OIDC 令牌
     steps:
       - name: Download distributions
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
