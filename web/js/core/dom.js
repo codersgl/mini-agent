@@ -8,6 +8,7 @@ export const els = {
   newChatKey: document.querySelector("#newChatKey"),
   newWorkspace: document.querySelector("#newWorkspace"),
   sessionList: document.querySelector("#sessionList"),
+  sessionSearch: document.querySelector("#sessionSearch"),
   sessionId: document.querySelector("#sessionId"),
   copySession: document.querySelector("#copySession"),
   chatTitle: document.querySelector("#chatTitle"),

@@ -58,6 +58,17 @@ def _parse_attachments(images: list[ImageAttachmentRequest]) -> list[ImageAttach
     return attachments
 
 
+class RegenerateRequest(BaseModel):
+    """重新生成最后一条回答；给出 ``message`` 时先改写最后一条用户消息（编辑后重发）。
+
+    ``message`` 为 None 表示原样重跑最后一条用户消息；``images`` 为 None 表示沿用
+    原用户消息的图片，给出列表则替换为新图片。
+    """
+
+    message: str | None = Field(default=None, max_length=100_000)
+    images: list[ImageAttachmentRequest] | None = None
+
+
 class SessionInfo(BaseModel):
     session_id: str
     title: str | None = None

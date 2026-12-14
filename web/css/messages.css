@@ -82,6 +82,53 @@
   padding-top: 1px;
 }
 
+/* 消息操作条：hover / 聚焦时在气泡底部显示「复制」等操作。 */
+.message-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.message:hover .message-actions,
+.message:focus-within .message-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .message-actions {
+    opacity: 1;
+  }
+}
+
+.message-action {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.message-action:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.message.user .message-action {
+  color: var(--bg);
+  opacity: 0.72;
+}
+
+.message.user .message-action:hover {
+  opacity: 1;
+}
+
 .message.error .bubble {
   padding: 12px 15px;
   background: var(--err-soft);

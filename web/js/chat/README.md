@@ -7,7 +7,7 @@
 | `commands.js` | 斜杠命令执行（压缩、用量、重置、帮助） |
 | `history.js` | 历史消息恢复与工具结果配对 |
 | `markdown.js` | 轻量 Markdown 渲染器 |
-| `messages.js` | 消息 DOM 与流式增量更新 |
+| `messages.js` | 消息 DOM、消息操作条（复制 / 重新生成 / 编辑）与流式增量更新 |
 | `session.js` | 会话创建、恢复、切换、重置与侧栏历史列表 |
 | `stream.js` | 发送消息、SSE 分发与中断 |
 | `tools.js` | 工具调用卡片 |

@@ -9,6 +9,7 @@ import {
   appendToolCard,
   appendUserMessage,
   clearMessages,
+  refreshTurnActions,
   resolveTarget,
   showWelcome,
 } from "./messages.js";
@@ -78,5 +79,6 @@ export function renderHistory(messages, container) {
   }
 
   resolveTarget(container).append(fragment);
+  refreshTurnActions(container);
   scrollToBottom();
 }

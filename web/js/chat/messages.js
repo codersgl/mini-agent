@@ -8,6 +8,7 @@
 import { ASSISTANT_AVATAR, QUICK_PROMPTS } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { escapeHtml, formatDuration } from "../core/utils.js";
+import { copyMessage } from "../ui/clipboard.js";
 import { followScroll, scrollToBottom } from "../ui/scroll.js";
 import { setChatTitle, titleIsDefault } from "../ui/title.js";
 import { renderMarkdown } from "./markdown.js";
@@ -17,6 +18,106 @@ import { currentView } from "./views.js";
 /* 目标容器：显式传入 > 当前显示的会话容器 > #messages（兜底）。 */
 export function resolveTarget(container) {
   return container ?? currentView() ?? els.messages;
+}
+
+/* 消息操作条：hover / 聚焦时出现「复制」等按钮，复制原始 Markdown 而不是渲染结果。 */
+function ensureMessageActions(bubble) {
+  let actions = bubble.querySelector(".message-actions");
+  if (!actions) {
+    actions = document.createElement("div");
+    actions.className = "message-actions";
+    bubble.append(actions);
+  }
+  return actions;
+}
+
+function makeMessageAction(label, title, dataKey) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "message-action";
+  button.textContent = label;
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  button.dataset[dataKey] = "";
+  return button;
+}
+
+function appendMessageActions(bubble, text) {
+  if (!bubble || !text || !text.trim()) {
+    return;
+  }
+  const actions = ensureMessageActions(bubble);
+  if (actions.querySelector("[data-copy-message]")) {
+    return;
+  }
+  const copy = makeMessageAction("复制", "复制消息", "copyMessage");
+  copy.addEventListener("click", () => copyMessage(text, copy));
+  actions.append(copy);
+}
+
+/* 给一条已渲染完成的助手消息补上操作条（流式结束后调用）。 */
+export function attachAnswerActions(article, text) {
+  const bubble = article?.querySelector(".bubble");
+  if (bubble) {
+    appendMessageActions(bubble, text);
+  }
+}
+
+/* 最后一轮消息的操作入口：仅最后一条助手回答可「重新生成」，最后一条用户
+ * 消息可「编辑」。每次渲染 / 流式结束后重算一遍（先清旧按钮，避免多份）。 */
+export function refreshTurnActions(container) {
+  const root = resolveTarget(container);
+  if (!root) {
+    return;
+  }
+  for (const button of root.querySelectorAll(
+    ".message-action[data-regenerate], .message-action[data-edit-last]",
+  )) {
+    const bar = button.closest(".message-actions");
+    button.remove();
+    if (bar && !bar.children.length) {
+      bar.remove();
+    }
+  }
+
+  const messages = Array.from(root.querySelectorAll(".message"));
+  let lastUserIndex = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].classList.contains("user")) {
+      lastUserIndex = index;
+      break;
+    }
+  }
+  if (lastUserIndex < 0) {
+    return;
+  }
+
+  const lastUserBubble = messages[lastUserIndex].querySelector(".bubble");
+  if (lastUserBubble) {
+    const edit = makeMessageAction("编辑", "编辑后重发", "editLast");
+    ensureMessageActions(lastUserBubble).append(edit);
+  }
+
+  for (let index = messages.length - 1; index > lastUserIndex; index -= 1) {
+    const article = messages[index];
+    if (
+      !article.classList.contains("assistant") ||
+      article.classList.contains("error")
+    ) {
+      continue;
+    }
+    const answer = article.querySelector(".answer");
+    if (!answer || answer.querySelector(".notice")) {
+      continue;
+    }
+    const regenerate = makeMessageAction(
+      "重新生成",
+      "重新生成这条回答",
+      "regenerate",
+    );
+    ensureMessageActions(article.querySelector(".bubble")).append(regenerate);
+    break;
+  }
 }
 
 export function appendUserMessage(content, container, attachments = []) {
@@ -53,6 +154,7 @@ export function appendUserMessage(content, container, attachments = []) {
     bubble.append(grid);
   }
 
+  appendMessageActions(bubble, content);
   article.append(bubble);
   resolveTarget(container).append(article);
 }
@@ -333,6 +435,7 @@ export function appendAssistantStatic(content, reasoning = "", container) {
     panel.querySelector(".reasoning-body").innerHTML = renderMarkdown(reasoning);
     panel.open = false;
   }
+  attachAnswerActions(article, content);
 }
 
 /* 压缩后的历史分隔标记，避免恢复会话时看起来像凭空少了内容。 */

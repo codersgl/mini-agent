@@ -40,9 +40,11 @@ import {
   appendText,
   appendUserMessage,
   appendToolCard,
+  attachAnswerActions,
   beginAssistant,
   finalizeReasoning,
   flushAnswerRender,
+  refreshTurnActions,
   stopThinking,
 } from "./messages.js";
 import { handleSlashCommand } from "./commands.js";
@@ -136,6 +138,7 @@ export async function sendMessage(
 
   view.querySelector(".welcome")?.remove();
   appendUserMessage(message, view, attachments);
+  refreshTurnActions(view);
   scrollToBottom();
   if (!keepDraft) {
     els.input.value = "";
@@ -143,6 +146,15 @@ export async function sendMessage(
     clearPending();
   }
 
+  await runTurnStream(
+    sessionId,
+    view,
+    `/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
+    { message, images },
+  );
+}
+
+async function runTurnStream(sessionId, view, url, payload) {
   // 进入生成状态：把本会话的流登记到全局表（按会话隔离，可多会话并行），
   // 并切换输入区为停止按钮。
   const controller = new AbortController();
@@ -173,19 +185,16 @@ export async function sendMessage(
   const viewing = () => state.sessionId === sessionId;
 
   try {
-    const response = await fetch(
-      `/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-          ...authHeaders(),
-        },
-        body: JSON.stringify({ message, images }),
-        signal: controller.signal,
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        ...authHeaders(),
       },
-    );
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
 
     if (!response.ok) {
       throw new Error(await readError(response));
@@ -254,6 +263,9 @@ export async function sendMessage(
         ctx.current = null;
       }
     }
+    if (ctx.current) {
+      attachAnswerActions(ctx.current, ctx.currentText);
+    }
 
     if (ctx.aborted && !ctx.current && !ctx.sawText) {
       appendAssistantNotice("已停止生成", view);
@@ -278,7 +290,101 @@ export async function sendMessage(
         refundQueueToSession(sessionId);
       }
     }
+    refreshTurnActions(view);
   }
+}
+
+function lastUserElement(view) {
+  const users = view.querySelectorAll(".message.user");
+  return users.length ? users[users.length - 1] : null;
+}
+
+/* 当前视图里最后一条用户消息的文本（编辑弹窗预填用）；没有则返回 null。 */
+export function lastUserMessageText() {
+  if (!state.sessionId) {
+    return null;
+  }
+  const last = lastUserElement(getView(state.sessionId));
+  if (!last) {
+    return null;
+  }
+  return last.querySelector(".bubble-text")?.textContent ?? "";
+}
+
+/* 去掉最后一条用户消息之后的所有消息节点，返回最后一条用户消息元素。 */
+function clearAfterLastUser(view) {
+  const lastUser = lastUserElement(view);
+  if (!lastUser) {
+    return null;
+  }
+  let node = lastUser.nextElementSibling;
+  while (node) {
+    const next = node.nextElementSibling;
+    node.remove();
+    node = next;
+  }
+  return lastUser;
+}
+
+/* 「重新生成」：丢弃最后一条回答（含工具调用），用原用户消息重新流式生成。 */
+export async function regenerateLastAnswer() {
+  const sessionId = state.sessionId;
+  if (!sessionId) {
+    return;
+  }
+  if (isStreaming(sessionId)) {
+    toast("正在生成回复，稍后再试", "info");
+    return;
+  }
+  const view = getView(sessionId);
+  if (!clearAfterLastUser(view)) {
+    toast("没有可重新生成的消息", "info");
+    return;
+  }
+  await runTurnStream(
+    sessionId,
+    view,
+    `/sessions/${encodeURIComponent(sessionId)}/regenerate/stream`,
+    {},
+  );
+}
+
+/* 「编辑后重发」：把最后一条用户消息改成新文本（保留原图片），从该处重新生成。 */
+export async function editLastUserMessage(text) {
+  const message = String(text ?? "");
+  if (!message.trim()) {
+    return;
+  }
+  const sessionId = state.sessionId;
+  if (!sessionId) {
+    return;
+  }
+  if (isStreaming(sessionId)) {
+    toast("正在生成回复，稍后再试", "info");
+    return;
+  }
+  const view = getView(sessionId);
+  const lastUser = clearAfterLastUser(view);
+  if (!lastUser) {
+    toast("没有可编辑的消息", "info");
+    return;
+  }
+  const bubble = lastUser.querySelector(".bubble");
+  if (bubble) {
+    let textEl = bubble.querySelector(".bubble-text");
+    if (!textEl) {
+      textEl = document.createElement("div");
+      textEl.className = "bubble-text";
+      bubble.prepend(textEl);
+    }
+    textEl.textContent = message;
+  }
+  await runTurnStream(
+    sessionId,
+    view,
+    `/sessions/${encodeURIComponent(sessionId)}/regenerate/stream`,
+    { message },
+  );
 }
 
 /* 取渲染后的纯文本用于一次性播报，避免把 Markdown 标记和代码块按钮读出来。 */
@@ -361,6 +467,7 @@ function handleEvent(event, ctx) {
       }
       if (ctx.current) {
         ctx.current.classList.remove("is-streaming");
+        attachAnswerActions(ctx.current, ctx.currentText);
       }
       ctx.current = null;
       ctx.currentText = "";
@@ -387,6 +494,7 @@ function handleEvent(event, ctx) {
         stopThinking(ctx);
       } else if (ctx.current) {
         ctx.current.classList.remove("is-streaming");
+        attachAnswerActions(ctx.current, ctx.currentText);
       }
       let card = ctx.toolCardsById.get(event.id);
       if (!card) {
@@ -443,6 +551,7 @@ function handleEvent(event, ctx) {
       }
       if (ctx.current) {
         ctx.current.classList.remove("is-streaming");
+        attachAnswerActions(ctx.current, ctx.currentText);
       }
       ctx.current = null;
       ctx.reasoningText = "";
@@ -461,6 +570,7 @@ function handleEvent(event, ctx) {
       if (ctx.current) {
         flushAnswerRender(ctx);
         ctx.current.classList.remove("is-streaming");
+        attachAnswerActions(ctx.current, ctx.currentText);
       }
       ctx.current = null;
       ctx.currentText = "";
@@ -488,6 +598,7 @@ function handleEvent(event, ctx) {
       if (ctx.current) {
         flushAnswerRender(ctx);
         ctx.current.classList.remove("is-streaming");
+        attachAnswerActions(ctx.current, ctx.currentText);
       }
       ctx.current = null;
       ctx.currentText = "";
@@ -510,6 +621,7 @@ function handleEvent(event, ctx) {
         if (ctx.currentText.trim() || ctx.reasoningText.trim()) {
           flushAnswerRender(ctx);
           ctx.current.classList.remove("is-streaming");
+          attachAnswerActions(ctx.current, ctx.currentText);
         } else {
           ctx.current.remove();
         }

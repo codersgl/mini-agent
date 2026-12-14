@@ -157,9 +157,13 @@ export function formModal({
       label.className = "modal-field";
       const caption = document.createElement("span");
       caption.textContent = field.label || field.name;
-      const input = document.createElement("input");
+      const input = document.createElement(field.multiline ? "textarea" : "input");
       input.className = "modal-input";
-      input.type = field.type || "text";
+      if (!field.multiline) {
+        input.type = field.type || "text";
+      } else {
+        input.rows = 4;
+      }
       input.value = field.value || "";
       input.placeholder = field.placeholder || "";
       input.spellcheck = false;

@@ -50,3 +50,17 @@ export async function copyCode(codeElement, button) {
     button.textContent = original;
   }, 1400);
 }
+
+/* 复制一条消息的原始文本（Markdown 源码而非渲染后的 textContent）。 */
+export async function copyMessage(text, button) {
+  const copied = await copyText(text || "");
+  if (!copied) {
+    toast("复制失败", "error");
+    return;
+  }
+  const original = button.textContent;
+  button.textContent = "已复制";
+  window.setTimeout(() => {
+    button.textContent = original;
+  }, 1400);
+}

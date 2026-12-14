@@ -479,6 +479,53 @@
   height: 14px;
 }
 
+/* 会话搜索：输入即过滤侧栏的历史会话列表。 */
+.session-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-top: -8px;
+}
+
+.session-search-icon {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--sidebar-muted);
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+.session-search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 30px;
+  color: var(--sidebar-ink);
+  font-size: 12.5px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--sidebar-line);
+  border-radius: 8px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.session-search-input::placeholder {
+  color: var(--sidebar-muted);
+}
+
+.session-search-input:focus {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--accent);
+}
+
+.session-search-empty {
+  padding: 8px 10px;
+  color: var(--sidebar-muted);
+  font-size: 12px;
+  opacity: 0.75;
+}
+
 .workspace-group {
   display: flex;
   flex-direction: column;

@@ -7,7 +7,7 @@
 | `base.css` | 设计变量、暗色主题、reset、整体网格 |
 | `sidebar.css` | 侧栏、页脚状态与通用图标按钮 |
 | `chat.css` | 聊天外壳：顶栏、消息滚动区 |
-| `messages.css` | 消息布局、头像、气泡 |
+| `messages.css` | 消息布局、头像、气泡与消息操作条 |
 | `markdown.css` | Markdown 排版、思考过程、代码块、数学公式块 |
 | `highlight.css` | 代码语法高亮（highlight.js token 配色，随主题切换） |
 | `tools.css` | 工具调用时间线 |

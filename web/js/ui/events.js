@@ -6,11 +6,18 @@ import { isSubmitKey, normalizeSendMode } from "../core/sendMode.js";
 import { state, isStreaming } from "../core/state.js";
 import { readStorage } from "../core/storage.js";
 import { compactContext } from "../chat/commands.js";
-import { newChat, promptAndCreateWorkspace } from "../chat/session.js";
-import { sendMessage, abortStreaming } from "../chat/stream.js";
+import { newChat, promptAndCreateWorkspace, setSessionQuery } from "../chat/session.js";
+import {
+  abortStreaming,
+  editLastUserMessage,
+  lastUserMessageText,
+  regenerateLastAnswer,
+  sendMessage,
+} from "../chat/stream.js";
 import { addFromClipboard, getPending, initAttachments } from "./attachments.js";
 import { copyCode, copySessionId } from "./clipboard.js";
 import { autoResize, usePrompt } from "./composer.js";
+import { formModal } from "./modal.js";
 import { cancelQueue } from "./queue.js";
 import { bindJumpButton } from "./scroll.js";
 import { closeSidebar, openSidebar } from "./sidebar.js";
@@ -21,9 +28,44 @@ import {
 } from "./slash.js";
 import { toggleTheme } from "./theme.js";
 
+async function promptEditLastUserMessage() {
+  const text = lastUserMessageText();
+  if (text === null) {
+    return;
+  }
+  const values = await formModal({
+    title: "编辑后重发",
+    submitText: "重新发送",
+    fields: [
+      {
+        name: "message",
+        label: "消息内容",
+        value: text,
+        multiline: true,
+        required: true,
+      },
+    ],
+  });
+  if (values) {
+    await editLastUserMessage(values.message);
+  }
+}
+
 export function bindEvents() {
   initSlashMenu();
   initAttachments();
+
+  els.sessionSearch?.addEventListener("input", () => {
+    setSessionQuery(els.sessionSearch.value);
+  });
+  els.sessionSearch?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && els.sessionSearch.value) {
+      // 先清空搜索词，别让 Esc 顺势把移动端侧栏也关了。
+      event.stopPropagation();
+      els.sessionSearch.value = "";
+      setSessionQuery("");
+    }
+  });
 
   els.composer.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -73,6 +115,19 @@ export function bindEvents() {
   els.scrim.addEventListener("click", closeSidebar);
 
   document.addEventListener("click", (event) => {
+    const regenerate = event.target.closest("[data-regenerate]");
+    if (regenerate) {
+      event.preventDefault();
+      regenerateLastAnswer();
+      return;
+    }
+    const editLast = event.target.closest("[data-edit-last]");
+    if (editLast) {
+      event.preventDefault();
+      promptEditLastUserMessage();
+      return;
+    }
+
     const prompt = event.target.closest("[data-prompt]");
     if (prompt) {
       event.preventDefault();

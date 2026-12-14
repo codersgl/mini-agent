@@ -19,6 +19,10 @@
 - 首次加载创建会话，把 `session_id` 存入 `localStorage`；刷新后从
   `GET /sessions/{id}/messages` 恢复历史。
 - 发送消息走流式端点，增量文本、思考过程、工具调用和工具输出实时渲染。
+- 用户 / 助手消息在 hover 或聚焦时显示操作条「复制」（原始 Markdown 文本）；
+  最后一条助手回答还可「重新生成」，最后一条用户消息可「编辑后重发」——
+  两者都调用 `POST /sessions/{id}/regenerate[/stream]` 回退该回合后重跑
+  （`messages.js` 的 `refreshTurnActions` / `stream.js`）。
 - 后台任务：`task_submitted` / `task_suspended` 事件触发 `pollTaskContinuation`
   轮询 `GET /sessions/{id}/status`，`pending_continuation` 变 false 后重载该会话
   消息（`session.js`）；`task_suspended` 还会显示「已提交后台任务」提示。
@@ -54,7 +58,8 @@
   消息生成），尚无标题时退回首条用户消息，没有任何消息时显示「新对话」。标题改为
   **后台生成**（流在 `done` 就关闭）：前端收到 `done.title_pending` 后做一次有界轮询
   （`GET /sessions/{id}`）取回标题，拿到后更新顶栏并刷新侧栏；失败/超时则放弃。
-- 侧栏列出历史会话（`GET /sessions`），显示各自标题并高亮当前会话，点击可
+- 侧栏列出历史会话（`GET /sessions`），顶部搜索框按标题 / 会话 ID 本地过滤
+  （`core/sessionSearch.js`），显示各自标题并高亮当前会话，点击可
   切换；新建会话或首个回合生成标题后自动刷新列表。每个会话行右侧有「⋯」操作
   菜单：重命名（`PUT /sessions/{id}/title`）、重新生成标题
   （`POST /sessions/{id}/title`）与删除（`DELETE /sessions/{id}`）；删除当前

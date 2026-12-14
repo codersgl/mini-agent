@@ -37,6 +37,7 @@ from .schemas import (
     DirectoryEntryInfo,
     DirectoryListingInfo,
     ProviderInfo,
+    RegenerateRequest,
     SessionInfo,
     SessionSummaryInfo,
     SettingsInfo,
@@ -362,6 +363,133 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
     )
 
 
+def _rewind_for_regenerate(
+    session: Session, body: RegenerateRequest | None
+) -> tuple[str, list[ImageAttachment]] | None:
+    """回退到最后一条用户消息，返回本轮要用的文本与图片。
+
+    ``body.message`` 为 None 时原样重跑原用户消息；给了 `message` 则改写该条
+    用户消息后重发（编辑后重发）。没有用户消息可回退时返回 None。
+    """
+    last_user = session.agent.rewind_to_last_user_message()
+    if last_user is None:
+        return None
+    if body is not None and body.message is not None:
+        message = body.message
+        if not message.strip() and not body.images:
+            raise HTTPException(status_code=400, detail="消息内容不能为空")
+        attachments = (
+            _parse_attachments(body.images)
+            if body.images is not None
+            else list(last_user.attachments or [])
+        )
+    else:
+        message = last_user.content
+        attachments = list(last_user.attachments or [])
+    return message, attachments
+
+
+def _run_agent_turn(
+    session: Session, message: str, attachments: list[ImageAttachment] | None
+) -> tuple[Any, TaskSuspended | None]:
+    """非流式跑一轮：返回（最终 assistant 消息, 挂起任务事件）。"""
+    for event in session.agent.run_stream(message, attachments=attachments):
+        if isinstance(event, TaskSuspended):
+            return None, event
+        if isinstance(event, RunFinished):
+            return event.message, None
+    return None, None
+
+
+@router.post("/sessions/{session_id}/regenerate", response_model=ChatResponse)
+def regenerate_message(
+    session_id: str, request: Request, body: RegenerateRequest | None = None
+) -> ChatResponse:
+    """重新生成最后一条回答；带 ``message`` 时先改写最后一条用户消息（编辑后重发）。"""
+    manager = _manager(request)
+    if manager.has_pending_continuation(session_id):
+        raise HTTPException(
+            status_code=400, detail="会话有进行中的后台任务，暂时无法重新生成"
+        )
+    with manager.locked(session_id) as session:
+        snapshot = list(session.agent.history)
+        try:
+            inputs = _rewind_for_regenerate(session, body)
+        except HTTPException:
+            session.agent.restore_history(snapshot)
+            raise
+        if inputs is None:
+            raise HTTPException(status_code=400, detail="没有可重新生成的用户消息")
+        message, attachments = inputs
+        try:
+            reply, suspended_task = _run_agent_turn(session, message, attachments)
+        except MiniAgentError as exc:
+            session.agent.restore_history(snapshot)
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception:
+            session.agent.restore_history(snapshot)
+            raise
+        if suspended_task is not None:
+            manager.store.set_session_state(
+                session_id,
+                "suspended",
+                awaiting_tool_call_id=suspended_task.tool_call_id,
+            )
+        manager.save(session_id, session.agent)
+        messages = _messages(session)
+        usage = session.agent.context_usage()
+        first_user_text = session.agent.first_user_text()
+    if suspended_task is not None:
+        return ChatResponse(
+            content="",
+            messages=messages,
+            usage=ContextInfo(**usage.to_dict()),
+            suspended=True,
+            task_id=suspended_task.task_id,
+        )
+    title = manager.ensure_title_isolated(session_id, first_user_text)
+    return ChatResponse(
+        content=reply.content if reply is not None else "",
+        messages=messages,
+        usage=ContextInfo(**usage.to_dict()),
+        title=title,
+    )
+
+
+@router.post("/sessions/{session_id}/regenerate/stream")
+def stream_regenerate(
+    session_id: str, request: Request, body: RegenerateRequest | None = None
+) -> StreamingResponse:
+    """「重新生成」/「编辑后重发」的 SSE 版本，事件流与 ``messages/stream`` 相同。"""
+    manager = _manager(request)
+    if manager.has_pending_continuation(session_id):
+        raise HTTPException(
+            status_code=400, detail="会话有进行中的后台任务，暂时无法重新生成"
+        )
+    edit_message: str | None = None
+    edit_images: list[ImageAttachment] | None = None
+    if body is not None and body.message is not None:
+        edit_message = body.message
+        if not edit_message.strip() and not body.images:
+            raise HTTPException(status_code=400, detail="消息内容不能为空")
+        if body.images is not None:
+            edit_images = _parse_attachments(body.images)
+    session = manager.get(session_id)
+    return StreamingResponse(
+        _stream_sse(
+            session_id,
+            session,
+            manager,
+            "",
+            rewind=True,
+            edit_message=edit_message,
+            edit_images=edit_images,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.get("/sessions/{session_id}/messages")
 def get_history(session_id: str, request: Request) -> list[dict[str, Any]]:
     session = _manager(request).get(session_id)
@@ -465,6 +593,33 @@ def compact_session(session_id: str, request: Request) -> CompactResponse:
 _SSE_DONE = object()
 
 
+def _prepare_stream_inputs(
+    session: Session,
+    message: str,
+    attachments: list[ImageAttachment] | None,
+    *,
+    rewind: bool,
+    edit_message: str | None,
+    edit_images: list[ImageAttachment] | None,
+) -> tuple[str, list[ImageAttachment] | None, list | None]:
+    """处理重生成路径的输入：回退最后一条用户消息并取回对应的文本 / 图片。"""
+    if not rewind:
+        return message, attachments, None
+    snapshot = list(session.agent.history)
+    last_user = session.agent.rewind_to_last_user_message()
+    if last_user is None:
+        raise MiniAgentError("没有可重新生成的用户消息")
+    if edit_message is not None:
+        return (
+            edit_message,
+            edit_images
+            if edit_images is not None
+            else list(last_user.attachments or []),
+            snapshot,
+        )
+    return last_user.content, list(last_user.attachments or []), snapshot
+
+
 def _sse_events(
     session_id: str,
     session: Session,
@@ -472,13 +627,28 @@ def _sse_events(
     message: str,
     attachments: list[ImageAttachment] | None = None,
     cancel: CancelToken | None = None,
+    *,
+    rewind: bool = False,
+    edit_message: str | None = None,
+    edit_images: list[ImageAttachment] | None = None,
 ) -> Iterator[str]:
-    stream = session.agent.run_stream(message, attachments=attachments, cancel=cancel)
     title_pending = False
     first_user_text: str | None = None
+    snapshot: list | None = None
     try:
         # 生成（会持续改 history）用会话锁串行化，防止同会话并发写互相交错。
         with manager.locked(session_id):
+            message, attachments, snapshot = _prepare_stream_inputs(
+                session,
+                message,
+                attachments,
+                rewind=rewind,
+                edit_message=edit_message,
+                edit_images=edit_images,
+            )
+            stream = session.agent.run_stream(
+                message, attachments=attachments, cancel=cancel
+            )
             try:
                 for event in stream:
                     payload = event.to_dict()
@@ -512,10 +682,45 @@ def _sse_events(
         if title_pending and first_user_text:
             manager.schedule_title(session_id, first_user_text)
     except MiniAgentError as exc:
+        if snapshot is not None:
+            session.agent.restore_history(snapshot)
+            manager.save(session_id, session.agent)
         yield _sse({"type": "error", "detail": str(exc)})
     except Exception as exc:  # 流已开始，只能用 error 事件报告
+        if snapshot is not None:
+            session.agent.restore_history(snapshot)
+            manager.save(session_id, session.agent)
         logger.exception("SSE 生成过程中出现未预期错误")
         yield _sse({"type": "error", "detail": f"{type(exc).__name__}: {exc}"})
+
+
+def _call_sse_events(
+    session_id: str,
+    session: Session,
+    manager: SessionManager,
+    message: str,
+    attachments: list[ImageAttachment] | None,
+    cancel: CancelToken | None,
+    rewind: bool,
+    edit_message: str | None,
+    edit_images: list[ImageAttachment] | None,
+) -> Iterator[str]:
+    """调用 ``_sse_events``：普通的直接调用保持原签名（兼容 monkeypatch）。"""
+    if rewind:
+        return _sse_events(
+            session_id,
+            session,
+            manager,
+            message,
+            attachments,
+            cancel=cancel,
+            rewind=True,
+            edit_message=edit_message,
+            edit_images=edit_images,
+        )
+    return _sse_events(
+        session_id, session, manager, message, attachments, cancel=cancel
+    )
 
 
 async def _stream_sse(
@@ -524,6 +729,10 @@ async def _stream_sse(
     manager: SessionManager,
     message: str,
     attachments: list[ImageAttachment] | None = None,
+    *,
+    rewind: bool = False,
+    edit_message: str | None = None,
+    edit_images: list[ImageAttachment] | None = None,
 ) -> AsyncIterator[str]:
     """把同步的 SSE 生成器桥接成异步生成器，并保证客户端断开时被正确关闭。
 
@@ -548,8 +757,16 @@ async def _stream_sse(
 
     def worker() -> None:
         try:
-            for chunk in _sse_events(
-                session_id, session, manager, message, attachments, cancel=cancel
+            for chunk in _call_sse_events(
+                session_id,
+                session,
+                manager,
+                message,
+                attachments,
+                cancel,
+                rewind,
+                edit_message,
+                edit_images,
             ):
                 if cancel.is_cancelled():
                     break

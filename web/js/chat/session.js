@@ -3,6 +3,7 @@
 import { api } from "../core/api.js";
 import { STORAGE_KEYS } from "../core/config.js";
 import { els } from "../core/dom.js";
+import { filterSessionsByQuery } from "../core/sessionSearch.js";
 import { state, isStreaming, streamingSessionIds } from "../core/state.js";
 import { readStorage, removeStorage, writeStorage } from "../core/storage.js";
 import { clearPending } from "../ui/attachments.js";
@@ -287,6 +288,18 @@ export async function loadWorkspaces() {
   return state.workspaces;
 }
 
+/* 最近一次拉到的会话列表与搜索词：输入过滤时不必重新请求接口。 */
+let cachedSessions = null;
+let sessionQuery = "";
+
+/* 侧栏搜索框输入变化时调用：在已拉到的列表上做本地过滤。 */
+export function setSessionQuery(value) {
+  sessionQuery = String(value ?? "");
+  if (cachedSessions) {
+    renderSessionList(cachedSessions, state.workspaces);
+  }
+}
+
 /* 侧栏历史列表：拉取所有会话并按工作区分组渲染。 */
 export async function refreshSessionList() {
   if (!els.sessionList) {
@@ -298,7 +311,8 @@ export async function refreshSessionList() {
     }
     const response = await api("/sessions");
     const sessions = await response.json();
-    renderSessionList(sessions, state.workspaces);
+    cachedSessions = Array.isArray(sessions) ? sessions : [];
+    renderSessionList(cachedSessions, state.workspaces);
     return sessions;
   } catch (error) {
     console.debug("无法获取会话列表", error);
@@ -467,11 +481,17 @@ function renderSessionList(sessions, workspaces) {
   }
   const merged = [...extras, ...serverList];
 
+  // 搜索词非空时只保留匹配的会话（按标题 / 会话 ID 匹配）；过滤是纯本地的。
+  const searching = Boolean(sessionQuery.trim());
+  const visibleSessions = searching
+    ? filterSessionsByQuery(merged, sessionQuery)
+    : merged;
+
   // 把会话按工作区归类；空工作区稍后按规则决定是否展示。
   const groups = Array.isArray(workspaces) && workspaces.length ? workspaces : [];
   const buckets = new Map(groups.map((item) => [item.id, []]));
   const orphans = [];
-  for (const item of merged) {
+  for (const item of visibleSessions) {
     const ws = item.workspace_id;
     if (ws && buckets.has(ws)) {
       buckets.get(ws).push(item);
@@ -482,8 +502,12 @@ function renderSessionList(sessions, workspaces) {
 
   const collapsed = readCollapsedWorkspaces();
   // 空工作区自动隐藏：仅保留有会话的、当前所在的、或唯一的工作区。
+  // 搜索时只显示有匹配项的工作区，并忽略折叠状态，避免匹配项被藏起来。
   const visibleGroups = groups.filter((workspace) => {
     const rows = buckets.get(workspace.id) || [];
+    if (searching) {
+      return rows.length > 0;
+    }
     if (rows.length) {
       return true;
     }
@@ -494,7 +518,7 @@ function renderSessionList(sessions, workspaces) {
     const rows = buckets.get(workspace.id) || [];
     list.append(
       buildWorkspaceGroup(workspace, rows, {
-        collapsed: collapsed.has(workspace.id),
+        collapsed: !searching && collapsed.has(workspace.id),
       }),
     );
   }
@@ -508,10 +532,16 @@ function renderSessionList(sessions, workspaces) {
     );
   }
   // 极端兜底：没有任何工作区却有会话，也要能看到它们。
-  if (!groups.length && !orphans.length && merged.length) {
-    for (const item of merged) {
+  if (!groups.length && !orphans.length && visibleSessions.length) {
+    for (const item of visibleSessions) {
       list.append(buildSessionRow(item));
     }
+  }
+  if (searching && visibleSessions.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "session-search-empty";
+    empty.textContent = "没有匹配的会话";
+    list.append(empty);
   }
 
   // 「新对话」固定落在当前工作区：把目标写进提示，避免与工作区「＋」混淆。

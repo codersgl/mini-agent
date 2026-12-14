@@ -41,6 +41,8 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `POST /sessions/{id}/title` | 根据首条用户消息重新生成标题并返回 |
 | `POST /sessions/{id}/messages` | 发送消息，返回回复、完整上下文、`usage` 与 `title` |
 | `POST /sessions/{id}/messages/stream` | SSE 流式输出（回合结束后追加独立的 `title` 事件） |
+| `POST /sessions/{id}/regenerate` | 重新生成最后一条回答（回退到最后一条用户消息后重跑）；可选 body `{message?, images?}`，带 `message` 即编辑后重发 |
+| `POST /sessions/{id}/regenerate/stream` | 同上，SSE 流式版本（事件流与 `messages/stream` 相同） |
 | `GET /sessions/{id}/messages` | 读取会话上下文（含 system / summary 消息） |
 | `GET /sessions/{id}/context` | 上下文用量 `{tokens, limit, percent}`（优先模型返回的真实 token 数，缺失时估算） |
 | `GET /sessions/{id}/settings` | 读取 `reasoning_effort`、`context_window`、当前 `model`/`provider` 与可切换的 `available_providers`（仅 name/base_url/has_key，不含密钥） |
@@ -210,6 +212,10 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 默认只监听回环地址。已内置一次性 token 鉴权（`security.py`）：`mini-agent-web`
 启动时打印带 `?token=` 的访问地址，接口要求 `Authorization: Bearer`，并校验
 `Host`（防 DNS rebinding）、改写请求的 `Origin` 与 `Content-Type`（防 CSRF），
+限制请求体大小，附加 CSP 等安全响应头。若仍要暴露到局域网或公网，请进一步收紧
+`default_registry()`（例如只保留 `echo` 与指定 root 的文件工具）；当前工具集包含
+`bash`。完整威胁模型见仓库根 [`docs/security.md`](../../../../docs/security.md)。
+�的 `Origin` 与 `Content-Type`（防 CSRF），
 限制请求体大小，附加 CSP 等安全响应头。若仍要暴露到局域网或公网，请进一步收紧
 `default_registry()`（例如只保留 `echo` 与指定 root 的文件工具）；当前工具集包含
 `bash`。完整威胁模型见仓库根 [`docs/security.md`](../../../../docs/security.md)。

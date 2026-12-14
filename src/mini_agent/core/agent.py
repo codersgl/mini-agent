@@ -26,6 +26,7 @@ from .messages import (
     Context,
     ImageAttachment,
     SystemMessage,
+    UserMessage,
 )
 from .model import (
     ChatModel,
@@ -204,6 +205,26 @@ class Agent:
 
     def reset(self) -> None:
         self._state.replace_history([self._state.system_prompt])
+        self._state.context_usage_snapshot = None
+
+    def rewind_to_last_user_message(self) -> UserMessage | None:
+        """回退到最后一条用户消息之前（丢弃该消息及其后的全部历史）。
+
+        用于「重新生成」与「编辑后重发」：调用方拿到被移除的用户消息后，可
+        用其原文（或改写后的文本）再次调用 :meth:`run_stream`。没有用户消息
+        时返回 ``None``，历史不变。
+        """
+        for index in range(len(self._state.history) - 1, -1, -1):
+            message = self._state.history[index]
+            if isinstance(message, UserMessage):
+                self._state.truncate_history(index)
+                self._state.context_usage_snapshot = None
+                return message
+        return None
+
+    def restore_history(self, messages: Sequence[Context]) -> None:
+        """把历史恢复为给定快照（重新生成失败时的回滚用）。"""
+        self._state.replace_history(list(messages))
         self._state.context_usage_snapshot = None
 
     def _apply_reasoning_effort(self) -> None:

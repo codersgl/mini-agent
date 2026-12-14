@@ -1089,3 +1089,132 @@ def test_ensure_title_isolated_uses_separate_model() -> None:
         == "隔离标题"
     )
     assert isolated.calls == 1
+
+
+def test_regenerate_last_answer_rewinds_and_reruns(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    response = client.post(f"/sessions/{session_id}/regenerate")
+
+    assert response.status_code == 200
+    assert response.json()["content"] == "echo:hi"
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    # 回退旧回合后重跑，不产生重复的 user / assistant 消息。
+    assert [m["type"] for m in history] == ["system", "user", "assistant"]
+    assert [m["content"] for m in history] == ["test", "hi", "echo:hi"]
+
+
+def test_regenerate_with_message_edits_last_user_message(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    response = client.post(
+        f"/sessions/{session_id}/regenerate", json={"message": "hello again"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["content"] == "echo:hello again"
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    assert [m["type"] for m in history] == ["system", "user", "assistant"]
+    assert [m["content"] for m in history] == [
+        "test",
+        "hello again",
+        "echo:hello again",
+    ]
+
+
+def test_regenerate_without_user_message_is_400(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.post(f"/sessions/{session_id}/regenerate")
+
+    assert response.status_code == 400
+
+
+def test_regenerate_stream_rewinds_and_streams(make_client) -> None:
+    client = make_client(StreamingEchoModel())
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages/stream", json={"message": "hi"})
+
+    response = client.post(f"/sessions/{session_id}/regenerate/stream", json={})
+
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    text = "".join(e.get("text", "") for e in events if e["type"] == "text")
+    assert text == "echo:hi"
+    assert events[-1]["type"] == "done"
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    assert [m["type"] for m in history] == ["system", "user", "assistant"]
+
+
+def test_regenerate_stream_with_message_edits_last_user_message(make_client) -> None:
+    client = make_client(StreamingEchoModel())
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages/stream", json={"message": "hi"})
+
+    response = client.post(
+        f"/sessions/{session_id}/regenerate/stream", json={"message": "new text"}
+    )
+
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    assert (
+        "".join(e.get("text", "") for e in events if e["type"] == "text")
+        == "echo:new text"
+    )
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    assert history[-2]["content"] == "new text"
+
+
+def test_regenerate_failure_restores_history(make_client) -> None:
+    class FlakyModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def __call__(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                last = next(m for m in reversed(messages) if m.type == "user")
+                return AssistantMessage(content=f"echo:{last.content}")
+            raise MiniAgentError("regen boom")
+
+    client = make_client(FlakyModel())
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    response = client.post(f"/sessions/{session_id}/regenerate")
+
+    assert response.status_code == 400
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    assert [m["content"] for m in history] == ["test", "hi", "echo:hi"]
+
+
+def test_regenerate_stream_failure_restores_history(make_client) -> None:
+    class FlakyStreamModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def stream(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                yield TextChunk(text="ok")
+                yield MessageDone(message=AssistantMessage(content="ok"))
+                return
+            raise MiniAgentError("stream boom")
+
+    client = make_client(FlakyStreamModel())
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages/stream", json={"message": "hi"})
+
+    response = client.post(f"/sessions/{session_id}/regenerate/stream", json={})
+
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    assert events[-1]["type"] == "error"
+    assert "stream boom" in events[-1]["detail"]
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    assert [m["content"] for m in history] == ["test", "hi", "ok"]
