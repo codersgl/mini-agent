@@ -278,9 +278,7 @@ class Agent:
         （CLI 的 Ctrl+C、Web 的断开连接）随时终止。``attachments`` 为随该条
         用户消息一起发送的图片（多模态输入）。
         """
-        for event in self._events(
-            message, streaming=False, attachments=attachments
-        ):
+        for event in self._events(message, streaming=False, attachments=attachments):
             if isinstance(event, RunFinished):
                 return event.message
         raise RuntimeError("运行结束时没有产出 RunFinished")

@@ -51,9 +51,7 @@ class ImageAttachmentRequest(BaseModel):
 # 图片与文本的边界：限制张数、单张大小与允许的 MIME，避免内存被撑爆。
 MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 3_000_000
-ALLOWED_IMAGE_TYPES = frozenset(
-    {"image/png", "image/jpeg", "image/gif", "image/webp"}
-)
+ALLOWED_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 
 
 class ChatRequest(BaseModel):
@@ -71,9 +69,7 @@ class ChatRequest(BaseModel):
 def _parse_attachments(images: list[ImageAttachmentRequest]) -> list[ImageAttachment]:
     """校验并转换请求里的图片；非法时抛 400。"""
     if len(images) > MAX_IMAGES:
-        raise HTTPException(
-            status_code=400, detail=f"最多支持 {MAX_IMAGES} 张图片"
-        )
+        raise HTTPException(status_code=400, detail=f"最多支持 {MAX_IMAGES} 张图片")
     attachments: list[ImageAttachment] = []
     for image in images:
         media_type = image.media_type.strip().lower()

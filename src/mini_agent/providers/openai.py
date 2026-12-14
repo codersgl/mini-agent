@@ -330,7 +330,6 @@ def _user_content(message: UserMessage) -> str | list[dict[str, Any]]:
     if message.content:
         parts.append({"type": "text", "text": message.content})
     parts.extend(
-        _image_url_part(image.media_type, image.data)
-        for image in message.attachments
+        _image_url_part(image.media_type, image.data) for image in message.attachments
     )
     return parts
