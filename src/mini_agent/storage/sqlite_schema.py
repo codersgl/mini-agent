@@ -133,5 +133,3 @@ CREATE TABLE IF NOT EXISTS session_state (
 CREATE UNIQUE INDEX IF NOT EXISTS session_turns_one_running
     ON session_turns(session_id) WHERE state = 'running'
 """
-
-

@@ -141,6 +141,7 @@ CLI 用 `--trust-here` 信任当前目录；`mini-agent-web` 可用 `--trust-wor
 | `list_dir` | 列出目录内容 |
 | `glob` | 按 glob 查找文件，支持 `**` |
 | `grep` | 按正则搜索文件内容，支持 `include` 过滤 |
+| `design_metrics` | 静态分析 Python 代码的耦合 / 内聚信号：模块 fan-in / fan-out、import 环、类级 LCOM4 / CBO（只读、启发式） |
 | `bash` | 执行 shell 命令，返回输出与退出码 |
 | `background_bash` | 提交长耗时 shell 任务，立即返回 task_id；完成后以系统通知起新回合自动续跑 |
 | `background_bash_wait` | 挂起型变体：提交后挂起本回合，完成后用同一 tool_call_id 的 ToolResponse 续跑 |

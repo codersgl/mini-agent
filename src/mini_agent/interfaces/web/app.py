@@ -76,7 +76,6 @@ class _NoCacheStaticFiles(StaticFiles):
         return response
 
 
-
 class _AutoStatic:
     """哨兵：表示「未显式指定 ``static_dir``，自动定位内置前端目录」。"""
 

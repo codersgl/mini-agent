@@ -6,6 +6,7 @@ from typing import Any
 from .background import BackgroundBashTool, BackgroundBashWaitTool
 from .base import CancellableTool, Tool, ToolRegistry
 from .builtin import EchoTool
+from .design_metrics import DesignMetricsTool, register_design_metrics
 from .files import (
     EditFileTool,
     ListDirTool,
@@ -28,6 +29,7 @@ __all__ = [
     "BashTool",
     "CancellableTool",
     "DeepSeekWebClient",
+    "DesignMetricsTool",
     "EchoTool",
     "EditFileTool",
     "FetchUrlTool",
@@ -61,4 +63,5 @@ def default_registry(
     register_files(registry, root=root)
     register_search(registry, root=root)
     register_shell(registry, env_policy=env_policy, root=root)
+    register_design_metrics(registry, root=root)
     return registry

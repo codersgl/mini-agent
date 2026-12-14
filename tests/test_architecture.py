@@ -149,9 +149,7 @@ def test_import_graph_is_acyclic_including_lazy_imports() -> None:
     上一测试只看模块顶层 import；``_internal_imports`` 连函数体、TYPE_CHECKING
     块里的 import 也一起算，能抓到“靠延迟 import 躲环”的隐式耦合。
     """
-    graph = {
-        _module_name(path): _internal_imports(path) for path in _all_py_files()
-    }
+    graph = {_module_name(path): _internal_imports(path) for path in _all_py_files()}
     state: dict[str, int] = {}
     cycles: list[str] = []
 

@@ -277,9 +277,7 @@ class SessionManager:
         *,
         max_chars: int | None = None,
     ) -> str | None:
-        return self._titles.regenerate_title(
-            session_id, agent, max_chars=max_chars
-        )
+        return self._titles.regenerate_title(session_id, agent, max_chars=max_chars)
 
     def schedule_title(self, session_id: str, first_user_text: str | None) -> None:
         self._titles.schedule_title(session_id, first_user_text)

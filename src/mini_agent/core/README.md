@@ -17,7 +17,12 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `agent.py` | `Agent`：`run` / `run_stream` / `notify` / `resume` / `reset` / `compact` / `suggest_title`；`generate_title`（与会话解耦的纯函数式标题生成） |
+| `agent.py` | `Agent`：主循环 API（`run` / `run_stream` / `notify` / `resume` / `reset`）+ 设置与属性；组合下面 5 个 mixin |
+| `agent_loop.py` | `AgentLoopMixin`：`run` / `run_stream` 入口、`_guarded_events` 回合事务、`_event_loop`、`resume` / `notify`、`_call_model` / `_stream_model` |
+| `agent_usage.py` | `ContextUsageMixin`：`context_usage` / `_current_context_tokens` / `_tool_schema_tokens` |
+| `agent_compaction.py` | `CompactionMixin`：`compact` / `_summarize` / `_plain_completion`；`CompactResult` 与轮次切分/转写工具 |
+| `agent_title.py` | `TitleMixin`：`first_user_text` / `suggest_title`；`build_title_prompt` / `clean_title` / `generate_title` |
+| `agent_tool_exec.py` | `ToolExecutionMixin`：`_handle_tool_requests`（串行 / 并行 / 挂起 / 通知）与 `_task_mode` / `_execute` |
 | `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage`、`NotificationMessage` |
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `TaskSubmitted` / `TaskSuspended` / `RunFinished` |

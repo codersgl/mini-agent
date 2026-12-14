@@ -412,9 +412,7 @@ def _sse_events(body: str) -> list[dict]:
     import json
 
     return [
-        json.loads(line[6:])
-        for line in body.splitlines()
-        if line.startswith("data: ")
+        json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")
     ]
 
 
@@ -664,9 +662,7 @@ def test_agent_accepts_task_mode_only_tool() -> None:
     model = ScriptedModel(
         AssistantMessage(
             content="",
-            tool_calls=[
-                ToolRequest(id="c1", tool_name="mode_only", params={"x": 1})
-            ],
+            tool_calls=[ToolRequest(id="c1", tool_name="mode_only", params={"x": 1})],
         ),
         AssistantMessage(content="ok"),
     )
