@@ -9,6 +9,7 @@ import { focusInput, hasDraft, restoreDraft, saveDraft } from "../ui/composer.js
 import { refreshContextUsage, showContextFor } from "../ui/context.js";
 import { refundQueueToSession } from "../ui/queue.js";
 import { showStoredReasoning, syncReasoning } from "../ui/reasoning.js";
+import { closeSettings, syncModel } from "../ui/settings.js";
 import { closeSidebar } from "../ui/sidebar.js";
 import {
   markConnectionError,
@@ -34,6 +35,7 @@ export async function bootstrapSession() {
       const response = await api(`/sessions/${encodeURIComponent(stored)}/messages`);
       renderHistory(await response.json());
       await syncReasoning();
+      await syncModel();
       await refreshContextUsage(stored);
       await applyServerTitle(stored);
       setStatus("online", "本地接口在线");
@@ -54,6 +56,7 @@ export async function bootstrapSession() {
 }
 
 export async function createNewSession({ greeting = true, replaces = null } = {}) {
+  closeSettings();
   const path = replaces
     ? `/sessions?replaces=${encodeURIComponent(replaces)}`
     : "/sessions";
@@ -78,6 +81,7 @@ export async function createNewSession({ greeting = true, replaces = null } = {}
   }
 
   await syncReasoning();
+  await syncModel();
   await refreshContextUsage();
 
   if (greeting) {
@@ -113,6 +117,7 @@ export async function newChat() {
  * 会话时进入只读。
  */
 export async function openSession(sessionId) {
+  closeSettings();
   if (!sessionId || sessionId === state.sessionId) {
     return;
   }
@@ -158,6 +163,7 @@ export async function openSession(sessionId) {
     renderHistory(messages);
     restoreDraft(sessionId);
     await syncReasoning();
+    await syncModel();
     await refreshContextUsage(sessionId);
     await applyServerTitle(sessionId);
     if (state.sessionId === sessionId) {

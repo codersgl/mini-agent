@@ -86,6 +86,23 @@ def test_loads_provider_and_agent_settings(tmp_path: Path) -> None:
     assert settings.agent.system_prompt == "hi"
 
 
+def test_available_providers_lists_all_configured(tmp_path: Path) -> None:
+    config = CONFIG + textwrap.dedent(
+        """
+        [providers.extra]
+        base_url = "https://extra.example.com"
+        api_key = "sk-extra"
+        """
+    )
+
+    settings = load_settings(_write_config(tmp_path, config))
+
+    assert set(settings.available_providers) == {"test", "extra"}
+    # active provider 携带环境变量解析后的值
+    assert settings.available_providers["test"].api_key == "sk-test"
+    assert settings.available_providers["extra"].base_url == "https://extra.example.com"
+
+
 def test_missing_file_raises_config_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError):
         load_settings(tmp_path / "mini-agent-nope.toml")

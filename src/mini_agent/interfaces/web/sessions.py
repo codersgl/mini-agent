@@ -11,15 +11,19 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ...bootstrap import build_agent
+from ...bootstrap import build_agent, build_model
 from ...core.agent import Agent
 from ...core.config import Settings
-from ...core.errors import MiniAgentError
+from ...core.errors import ConfigError, MiniAgentError
 from ...core.history import HistoryStore, SessionSummary
+from ...core.model import ChatModel
+from ...tools import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
 AgentFactory = Callable[..., Agent]
+# (tools, provider_name, model_name) -> (model, context_window)
+ModelBuilder = Callable[[ToolRegistry, str, str], tuple[ChatModel, int]]
 
 
 @dataclass
@@ -37,12 +41,19 @@ class SessionManager:
         store: HistoryStore,
         settings: Settings | None = None,
         factory: AgentFactory = build_agent,
+        model_builder: ModelBuilder | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
         self._factory = factory
+        self._model_builder = model_builder
         self._sessions: dict[str, Session] = {}
         self._guard = threading.Lock()
+
+    @property
+    def settings(self) -> Settings | None:
+        """底层配置（可能为 None，例如测试注入的假模型）。"""
+        return self._settings
 
     def get(self, session_id: str) -> Session:
         """取会话；首次访问时从 store 恢复历史并构造 Agent。"""
@@ -59,6 +70,28 @@ class SessionManager:
     def save(self, session_id: str, agent: Agent) -> None:
         """覆盖写入历史；调用方需持有该会话的锁。"""
         self._store.save(session_id, agent.history)
+
+    def _build_model(
+        self, tools: ToolRegistry, provider_name: str, model_name: str
+    ) -> tuple[ChatModel, int]:
+        if self._model_builder is not None:
+            return self._model_builder(tools, provider_name, model_name)
+        if self._settings is None:
+            raise ConfigError("未提供服务端配置，无法切换模型")
+        return build_model(self._settings, provider_name, model_name, tools)
+
+    def change_model(
+        self, session_id: str, provider_name: str, model_name: str
+    ) -> Agent:
+        """把会话切换到指定 provider / model，返回更新后的 ``Agent``。
+
+        provider 不存在或缺 API key 时抛 :class:`ConfigError`。调用方应持有该会话
+        的锁，避免与正在进行的生成交错。
+        """
+        agent = self.get(session_id).agent
+        model, window = self._build_model(agent.tools, provider_name, model_name)
+        agent.set_model(model, context_window=window)
+        return agent
 
     def create(self, session_id: str) -> None:
         """持久化一个空会话，使其立刻出现在会话列表中。

@@ -14,6 +14,7 @@
 | `welcome.css` | 欢迎页与示例卡片 |
 | `composer.css` | 输入框、上下文用量、思考强度、排队提示、发送/停止 |
 | `overlays.css` | toast、遮罩、noscript |
+| `settings.css` | 设置页布局（主区非模态）、分段选择器与下拉 |
 | `responsive.css` | 响应式、动效降级与 keyframes |
 
 加载顺序由 `index.html` 决定：`base.css` 先加载以定义变量与 reset，其余按功能

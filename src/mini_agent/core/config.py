@@ -118,6 +118,9 @@ class AgentConfig:
 class Settings:
     model: ModelConfig = field(default_factory=ModelConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
+    # 配置里声明的全部 provider（name -> 配置），供运行期切换模型时枚举/校验。
+    # 仅在后端使用，接口层只暴露 name / base_url / 是否有 key，绝不外泄 api_key。
+    available_providers: dict[str, ProviderConfig] = field(default_factory=dict)
     # ``context_window`` 是否由用户显式指定。为 False 时允许组合根向 provider
     # 探测模型的真实窗口（见 bootstrap.build_agent）。
     context_window_explicit: bool = False
@@ -213,6 +216,23 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return base
 
 
+def _provider_config(name: str, raw: dict[str, Any]) -> ProviderConfig:
+    """把单个 provider 的原始配置解析成 :class:`ProviderConfig`（不校验 key）。
+
+    与 :func:`_resolve_provider` 的区别：缺 key 不抛错，供枚举「可切换的 provider
+    列表」使用；真正切换到某个 provider 时再校验 key 是否存在。
+    """
+    api_key_env = raw.get("api_key_env", DEFAULT_API_KEY_ENV)
+    api_key = os.getenv(api_key_env) or raw.get("api_key", "")
+    return ProviderConfig(
+        name=name,
+        base_url=raw.get("base_url"),
+        api_key=api_key,
+        timeout=float(raw.get("timeout", 60)),
+        max_retries=int(raw.get("max_retries", 2)),
+    )
+
+
 def _resolve_provider(
     provider_name: str, providers_raw: dict[str, Any]
 ) -> ProviderConfig:
@@ -299,6 +319,15 @@ def load_settings(
         "title_max_chars",
     )
 
+    # 枚举全部 provider（缺 key 不报错），并用解析后的 active provider（可能带环境
+    # 变量覆盖）覆盖同名的那个，保证“当前模型”与“可切换列表”一致。
+    available_providers = {
+        name: _provider_config(name, raw_provider)
+        for name, raw_provider in providers_raw.items()
+        if isinstance(raw_provider, dict)
+    }
+    available_providers[provider_name] = provider
+
     return Settings(
         model=ModelConfig(
             model_name=model_name,
@@ -311,6 +340,7 @@ def load_settings(
             compact_keep_recent=compact_keep_recent,
             title_max_chars=title_max_chars,
         ),
+        available_providers=available_providers,
         context_window_explicit=context_window_explicit,
         shell_env_policy=_parse_shell_env_policy(raw.get("shell_environment_policy")),
     )

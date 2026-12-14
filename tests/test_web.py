@@ -9,6 +9,9 @@ from mini_agent import (
     AssistantMessage,
     MessageDone,
     MiniAgentError,
+    ModelConfig,
+    ProviderConfig,
+    Settings,
     TextChunk,
 )
 from mini_agent.core.agent import TITLE_SYSTEM_PROMPT
@@ -403,6 +406,99 @@ def test_settings_endpoint_rejects_invalid_effort(make_client) -> None:
 
     response = client.patch(
         f"/sessions/{session_id}/settings", json={"reasoning_effort": "extreme"}
+    )
+
+    assert response.status_code == 400
+
+
+def _settings_with_providers(context_window: int = 2000) -> Settings:
+    deepseek = ProviderConfig(
+        name="deepseek", base_url="https://api.deepseek.com", api_key="sk-deepseek"
+    )
+    return Settings(
+        model=ModelConfig(model_name="deepseek-flash", provider=deepseek),
+        agent=AgentConfig(system_prompt="test", context_window=context_window),
+        context_window_explicit=True,
+        available_providers={
+            "deepseek": deepseek,
+            "openai": ProviderConfig(
+                name="openai", base_url="https://api.openai.com/v1", api_key="sk-openai"
+            ),
+            "broken": ProviderConfig(name="broken", base_url="https://x", api_key=""),
+        },
+    )
+
+
+def _client_with_settings(tmp_path: Path, settings: Settings):
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        settings=settings,
+        factory=_factory(EchoModel()),
+    )
+    client = TestClient(
+        create_app(manager, static_dir=None, security=SecurityConfig(token=TEST_TOKEN))
+    )
+    client.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
+    return client
+
+
+def test_settings_reports_providers_without_leaking_keys(tmp_path: Path) -> None:
+    client = _client_with_settings(tmp_path, _settings_with_providers())
+    session_id = _new_session(client)
+
+    body = client.get(f"/sessions/{session_id}/settings").json()
+
+    names = {item["name"] for item in body["available_providers"]}
+    assert {"deepseek", "openai", "broken"} <= names
+    assert all("api_key" not in item for item in body["available_providers"])
+    broken = next(p for p in body["available_providers"] if p["name"] == "broken")
+    assert broken["has_key"] is False
+
+
+def test_settings_switches_model_and_updates_window(tmp_path: Path) -> None:
+    settings = _settings_with_providers(context_window=2000)
+    client = _client_with_settings(tmp_path, settings)
+    session_id = _new_session(client)
+
+    response = client.patch(
+        f"/sessions/{session_id}/settings",
+        json={"provider": "openai", "model": "gpt-4o"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["model"] == "gpt-4o"
+    assert body["provider"] == "openai"
+    assert body["context_window"] == 2000
+    # 再次读取设置应回显新模型。
+    again = client.get(f"/sessions/{session_id}/settings").json()
+    assert again["model"] == "gpt-4o"
+
+
+def test_settings_rejects_unknown_or_keyless_provider(tmp_path: Path) -> None:
+    client = _client_with_settings(tmp_path, _settings_with_providers())
+    session_id = _new_session(client)
+
+    unknown = client.patch(
+        f"/sessions/{session_id}/settings",
+        json={"provider": "nope", "model": "x"},
+    )
+    assert unknown.status_code == 400
+
+    keyless = client.patch(
+        f"/sessions/{session_id}/settings",
+        json={"provider": "broken", "model": "x"},
+    )
+    assert keyless.status_code == 400
+
+
+def test_model_switch_requires_server_config(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.patch(
+        f"/sessions/{session_id}/settings",
+        json={"provider": "deepseek", "model": "deepseek-flash"},
     )
 
     assert response.status_code == 400

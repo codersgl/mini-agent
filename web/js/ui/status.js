@@ -41,6 +41,9 @@ export function refreshStreamingUi() {
   els.newChat.disabled = view.disableManagement;
   els.reasoning.disabled = view.disableManagement;
   els.compactChat.disabled = view.disableManagement;
+  if (els.openSettings) {
+    els.openSettings.disabled = view.disableManagement;
+  }
   els.input.placeholder = view.viewingStream
     ? STREAMING_PLACEHOLDER
     : view.readOnly

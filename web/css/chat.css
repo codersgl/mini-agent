@@ -4,6 +4,7 @@
 
 .chat {
   --measure: 860px;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;

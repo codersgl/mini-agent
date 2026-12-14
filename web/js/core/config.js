@@ -4,6 +4,8 @@ export const STORAGE_KEYS = {
   session: "mini-agent:session",
   theme: "mini-agent:theme",
   reasoning: "mini-agent:reasoning",
+  sendMode: "mini-agent:send-mode",
+  model: "mini-agent:model",
 };
 
 /* 思考强度选项；value 为空表示交给模型默认行为。 */

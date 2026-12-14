@@ -1,7 +1,10 @@
 /* 事件绑定：把 DOM 事件转交给对应模块。 */
 
 import { els } from "../core/dom.js";
+import { STORAGE_KEYS } from "../core/config.js";
+import { isSubmitKey, normalizeSendMode } from "../core/sendMode.js";
 import { state } from "../core/state.js";
+import { readStorage } from "../core/storage.js";
 import { compactContext } from "../chat/commands.js";
 import { newChat } from "../chat/session.js";
 import { sendMessage, abortStreaming } from "../chat/stream.js";
@@ -15,7 +18,7 @@ import {
   initSlashMenu,
   updateSlashMenu,
 } from "./slash.js";
-import { applyTheme } from "./theme.js";
+import { toggleTheme } from "./theme.js";
 
 export function bindEvents() {
   initSlashMenu();
@@ -29,12 +32,8 @@ export function bindEvents() {
     if (handleSlashKey(event)) {
       return;
     }
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      !event.isComposing &&
-      event.keyCode !== 229
-    ) {
+    const sendMode = normalizeSendMode(readStorage(STORAGE_KEYS.sendMode));
+    if (isSubmitKey(event, sendMode)) {
       event.preventDefault();
       els.composer.requestSubmit();
     }
@@ -52,10 +51,7 @@ export function bindEvents() {
   els.queueCancel.addEventListener("click", cancelQueue);
   bindJumpButton();
 
-  els.themeToggle.addEventListener("click", () => {
-    const current = document.documentElement.dataset.theme;
-    applyTheme(current === "dark" ? "light" : "dark");
-  });
+  els.themeToggle.addEventListener("click", toggleTheme);
 
   els.menuToggle.addEventListener("click", () => {
     if (els.sidebar.classList.contains("open")) {

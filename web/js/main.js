@@ -5,15 +5,17 @@ import { bindEvents } from "./ui/events.js";
 import { setSessionLabel, bootstrapSession } from "./chat/session.js";
 import { autoResize } from "./ui/composer.js";
 import { initReasoning } from "./ui/reasoning.js";
+import { initSettings } from "./ui/settings.js";
 import { setStatus } from "./ui/status.js";
-import { applyTheme } from "./ui/theme.js";
+import { initTheme } from "./ui/theme.js";
 
 async function init() {
   // 先从启动地址的 ?token= 里取出访问令牌（并从地址栏抹掉）。
   captureTokenFromUrl();
+  initTheme();
   initReasoning();
+  initSettings();
   bindEvents();
-  applyTheme(document.documentElement.dataset.theme || "light", false);
   setSessionLabel(null);
   autoResize();
 

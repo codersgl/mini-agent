@@ -121,10 +121,20 @@ function closeMenu() {
 }
 
 function selectValue(value) {
-  applyValue(value);
-  writeStorage(STORAGE_KEYS.reasoning, value);
+  setReasoningValue(value);
   closeMenu();
   els.reasoning.focus();
+}
+
+/* 读取本地记住的思考强度（空字符串表示模型默认）。 */
+export function getStoredReasoningValue() {
+  return readStorage(STORAGE_KEYS.reasoning) ?? "";
+}
+
+/* 供其它界面（设置弹窗）复用：写入选择、回显并下发到服务端。 */
+export function setReasoningValue(value) {
+  applyValue(value);
+  writeStorage(STORAGE_KEYS.reasoning, value);
   pushReasoning(value);
 }
 

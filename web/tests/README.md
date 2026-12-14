@@ -6,7 +6,9 @@
 | 文件 | 覆盖 |
 | --- | --- |
 | `markdown.test.js` | Markdown 渲染器 |
+| `sendMode.test.js` | 发送快捷键判定（Enter / ⌘·Ctrl+Enter） |
 | `slash.test.js` | 斜杠命令解析 |
+| `themeMode.test.js` | 主题模式归一化与实际主题解析 |
 | `tools.test.js` | 工具调用摘要 |
 | `utils.test.js` | 纯函数工具 |
 | `viewState.test.js` | 切换会话时视图/输入区状态推导 |

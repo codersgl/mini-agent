@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Generator, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..tools import ToolRegistry
 from .config import AgentConfig, normalize_reasoning_effort
@@ -123,12 +123,37 @@ class Agent:
         """当前思考强度；``None`` 表示使用模型默认行为。"""
         return self._reasoning_effort
 
+    @property
+    def model_name(self) -> str:
+        """当前模型的名称（用于展示与设置回显）；未知时为空串。"""
+        return str(getattr(self.model, "model_name", "") or "")
+
+    @property
+    def provider_name(self) -> str:
+        """当前模型所属 provider 名称；未知时为空串。"""
+        return str(getattr(self.model, "provider_name", "") or "")
+
     def set_reasoning_effort(self, effort: str | None) -> str | None:
         """设置思考强度并尽可能下传给模型，返回归一化后的值。"""
         normalized = normalize_reasoning_effort(effort)
         self._reasoning_effort = normalized
         self._apply_reasoning_effort()
         return normalized
+
+    def set_model(self, model: ChatModel, *, context_window: int | None = None) -> None:
+        """运行期替换底层模型（切换 provider / model 时用）。
+
+        保留历史、工具与思考强度；可选地一并更新上下文窗口。替换后重置与旧模型
+        相关的缓存（真实 token 用量、工具 schema 估算），避免用量显示错乱。
+        """
+        self.model = model
+        if context_window is not None:
+            self._config = replace(self._config, context_window=context_window)
+        # 把当前思考强度同步给新模型（若其支持）。
+        self._apply_reasoning_effort()
+        self._context_tokens = None
+        self._context_tokens_len = -1
+        self._tool_schema_tokens_cache = None
 
     def context_usage(self) -> ContextUsage:
         """当前上下文占用的 tokens。

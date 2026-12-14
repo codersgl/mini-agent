@@ -32,8 +32,8 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `POST /sessions/{id}/messages/stream` | SSE 流式输出（回合结束后追加独立的 `title` 事件） |
 | `GET /sessions/{id}/messages` | 读取会话上下文（含 system / summary 消息） |
 | `GET /sessions/{id}/context` | 上下文用量 `{tokens, limit, percent}`（优先模型返回的真实 token 数，缺失时估算） |
-| `GET /sessions/{id}/settings` | 读取 `reasoning_effort` 与 `context_window` |
-| `PATCH /sessions/{id}/settings` | 更新 `reasoning_effort`（`null` 表示模型默认） |
+| `GET /sessions/{id}/settings` | 读取 `reasoning_effort`、`context_window`、当前 `model`/`provider` 与可切换的 `available_providers`（仅 name/base_url/has_key，不含密钥） |
+| `PATCH /sessions/{id}/settings` | 更新 `reasoning_effort`（`null` 表示模型默认），或切换 `provider`/`model` |
 | `POST /sessions/{id}/compact` | 压缩上下文，返回前后用量与最新消息 |
 | `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
 | `DELETE /sessions/{id}` | 删除会话（历史与标题一并清除），返回 204；会话不存在返回 404 |
@@ -75,6 +75,11 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
   最近若干轮；前端 `/compact` 与“压缩”按钮共用该端点。
 - `settings` 的思考强度是运行时状态，Web 前端用 `localStorage` 记住选择，
   会话切换后重新下发；API 调用方也可直接 `PATCH`。
+- 模型可在运行期切换：`PATCH /settings` 传 `provider` 与 `model` 即用目标
+  provider 重建模型适配器并原地替换（保留历史、工具与思考强度），上下文窗口按
+  「显式配置 > provider 探测 > 内置表」重新解析。仅暴露配置里声明且具备 API key
+  的 provider；切换未知名或缺 key 的 provider 返回 400。模型选择同样是运行时
+  状态，Web 前端用 `localStorage` 记住并在会话切换后重新下发。
 - `reset` 清空上下文但保留当前 system prompt。
 - `DELETE /sessions/{id}` 删除会话的历史、标题与进程内缓存的 Agent；删除后再次
   访问同一 `session_id` 会按全新会话恢复。前端侧栏的「⋯」菜单提供重命名、重新

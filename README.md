@@ -15,6 +15,11 @@
 - 零构建 Web 前端，支持流式输出、Markdown 渲染、代码语法高亮、KaTeX 数学公式、
   思考过程与工具调用时间线，可随时停止生成。
 - 思考强度可切换（默认 / 关闭 / 低 / 中 / 高 / 最高），并按 provider 映射参数。
+- 侧栏「设置」面板：模型（provider / model，可运行期切换）、外观主题
+  （亮色 / 暗色 / 跟随系统）、思考强度、发送方式（Enter 或 ⌘/Ctrl+Enter 提交）
+  与当前模型的上下文窗口集中配置。
+- 运行期切换模型：在配置里声明且具备 API key 的 provider 之间切换，切换后按
+  新模型重新解析上下文窗口；历史、工具与思考强度保持不变。
 - 实时显示上下文窗口用量：优先采用模型返回的真实 token 数，缺失时退回近似估算；
   接近上限时提示，可一键压缩。
 - 斜杠命令：`/compact` 压缩上下文、`/context` 查看用量、`/reset` 清空、`/help`。
@@ -124,7 +129,8 @@ gitignore，适合放本地模型与密钥）。`--config` 或 `MINI_AGENT_CONFI
 - **Web**：`mini-agent-web`，默认监听 `127.0.0.1`，提供 HTTP / SSE 接口，
   并托管内置聊天前端；启动打印带一次性 `?token=` 的访问地址，接口需
   `Authorization: Bearer`；会话库默认存于 `~/.mini-agent/sessions.db`（目录 0700、
-  文件 0600，`--db` 可覆盖）。页面上可切换思考强度、查看上下文用量并一键压缩。
+  文件 0600，`--db` 可覆盖）。页面上可切换思考强度与外观主题、通过「设置」面板
+  调整偏好、查看上下文用量并一键压缩。
 
 详细协议与会话约束见
 [`src/mini_agent/interfaces/web/README.md`](src/mini_agent/interfaces/web/README.md)。

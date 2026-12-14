@@ -71,13 +71,24 @@ class ContextInfo(BaseModel):
     percent: float
 
 
+class ProviderInfo(BaseModel):
+    name: str
+    base_url: str | None = None
+    has_key: bool = False
+
+
 class SettingsInfo(BaseModel):
     reasoning_effort: str | None
     context_window: int
+    model: str
+    provider: str
+    available_providers: list[ProviderInfo] = Field(default_factory=list)
 
 
 class SettingsUpdate(BaseModel):
     reasoning_effort: str | None = None
+    model: str | None = None
+    provider: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -136,10 +147,28 @@ def _messages(session: Session) -> list[dict[str, Any]]:
     return [message.to_dict() for message in session.agent.history]
 
 
-def _settings_info(session: Session) -> SettingsInfo:
+def _available_provider_infos(manager: SessionManager) -> list[ProviderInfo]:
+    """当前配置里可切换的 provider 列表（只暴露非敏感字段）。"""
+    settings = manager.settings
+    providers = settings.available_providers.values() if settings else []
+    return [
+        ProviderInfo(
+            name=provider.name,
+            base_url=provider.base_url,
+            has_key=bool(provider.api_key),
+        )
+        for provider in sorted(providers, key=lambda item: item.name)
+    ]
+
+
+def _settings_info(session: Session, manager: SessionManager) -> SettingsInfo:
+    agent = session.agent
     return SettingsInfo(
-        reasoning_effort=session.agent.reasoning_effort,
-        context_window=session.agent.context_window,
+        reasoning_effort=agent.reasoning_effort,
+        context_window=agent.context_window,
+        model=agent.model_name,
+        provider=agent.provider_name,
+        available_providers=_available_provider_infos(manager),
     )
 
 
@@ -241,28 +270,67 @@ def get_context(session_id: str, request: Request) -> ContextInfo:
 
 @router.get("/sessions/{session_id}/settings", response_model=SettingsInfo)
 def get_session_settings(session_id: str, request: Request) -> SettingsInfo:
-    session = _manager(request).get(session_id)
+    manager = _manager(request)
+    session = manager.get(session_id)
     with session.lock:
-        return _settings_info(session)
+        return _settings_info(session, manager)
 
 
 @router.patch("/sessions/{session_id}/settings", response_model=SettingsInfo)
 def update_session_settings(
     session_id: str, body: SettingsUpdate, request: Request
 ) -> SettingsInfo:
-    provided = "reasoning_effort" in body.model_fields_set
+    fields = body.model_fields_set
+    effort_provided = "reasoning_effort" in fields
+    model_provided = "model" in fields or "provider" in fields
+
     effort = None
-    if provided:
+    if effort_provided:
         try:
             effort = normalize_reasoning_effort(body.reasoning_effort)
         except ConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    session = _manager(request).get(session_id)
+    manager = _manager(request)
+    session = manager.get(session_id)
     with session.lock:
-        if provided:
+        if model_provided:
+            _apply_model_change(session_id, body, manager, session)
+        if effort_provided:
             session.agent.set_reasoning_effort(effort)
-        return _settings_info(session)
+        return _settings_info(session, manager)
+
+
+def _apply_model_change(
+    session_id: str,
+    body: SettingsUpdate,
+    manager: SessionManager,
+    session: Session,
+) -> None:
+    """处理 PATCH 里的 provider / model 字段：校验后切换到新模型（原地替换）。"""
+    settings = manager.settings
+    # 未显式提供的字段回退到当前值，再回退到配置默认值。
+    provider_name = body.provider if "provider" in body.model_fields_set else None
+    model_name = body.model if "model" in body.model_fields_set else None
+    if not provider_name:
+        provider_name = session.agent.provider_name or (
+            settings.model.provider.name if settings else ""
+        )
+    if not model_name:
+        model_name = session.agent.model_name or (
+            settings.model.model_name if settings else ""
+        )
+    provider_name = provider_name.strip()
+    model_name = model_name.strip()
+    if not provider_name:
+        raise HTTPException(status_code=400, detail="缺少 provider")
+    if not model_name:
+        raise HTTPException(status_code=400, detail="缺少模型名称")
+
+    try:
+        manager.change_model(session_id, provider_name, model_name)
+    except ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/sessions/{session_id}/compact", response_model=CompactResponse)
