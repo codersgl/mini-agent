@@ -4,8 +4,19 @@ on:
   push:
   pull_request:
 
+# 最小权限：CI 只需读取仓库内容。
+permissions:
+  contents: read
+
+# 同一分支/PR 的新提交会取消仍在运行的旧任务，避免重复占用 runner。
+# head_ref 在 PR 事件里有值，可让“分支 push”和“PR”两类运行落到同一分组、互相去重。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python:
+    name: Python (lint + tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,6 +25,7 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
+          enable-cache: true
 
       - name: Sync dependencies
         run: uv sync --extra web --extra dev
@@ -21,10 +33,14 @@ jobs:
       - name: Lint (ruff)
         run: uv run ruff check .
 
-      - name: Tests (pytest + coverage)
-        run: uv run pytest -q --cov
+      - name: Format check (ruff)
+        run: uv run ruff format --check .
+
+      - name: Tests (pytest + coverage, floor 85%)
+        run: uv run pytest -q --cov --cov-report=term-missing --cov-fail-under=85
 
   frontend:
+    name: Frontend (test + lint)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -47,3 +63,40 @@ jobs:
 
       - name: Lint (eslint)
         run: npm run lint
+
+  build:
+    name: Build & verify wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      # wheel 自带零构建前端与默认配置（见 pyproject.toml 的 force-include）。
+      # 打包遗漏会导致 `pip install` 后无法启动，这里做一次完整性校验。
+      - name: Verify wheel bundles frontend and default config
+        run: |
+          python3 - <<'PY'
+          import glob, sys, zipfile
+
+          wheel = sorted(glob.glob("dist/*.whl"))[-1]
+          names = zipfile.ZipFile(wheel).namelist()
+          checks = [
+              ("interfaces/web/static/index.html",
+               any(n.endswith("interfaces/web/static/index.html") for n in names)),
+              ("default_config.toml",
+               any(n.endswith("default_config.toml") for n in names)),
+          ]
+          for label, ok in checks:
+              print(f"{'OK  ' if ok else 'MISS'} {label}")
+          if not all(ok for _, ok in checks):
+              sys.exit("wheel is missing required bundled assets")
+          print(f"verified {wheel}")
+          PY
