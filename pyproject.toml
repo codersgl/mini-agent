@@ -1,5 +1,5 @@
 [project]
-name = "mini-agent"
+name = "mini-agent-toolkit"
 version = "0.1.0"
 description = "A minimal tool-using LLM agent with pluggable interfaces"
 readme = "README.md"

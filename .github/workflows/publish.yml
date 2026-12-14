@@ -69,7 +69,7 @@ jobs:
     # 可信发布者后，无需任何 PyPI token 即可用 OIDC 发布。
     environment:
       name: pypi
-      url: https://pypi.org/p/mini-agent
+      url: https://pypi.org/p/mini-agent-toolkit
     permissions:
       id-token: write # 供 Trusted Publishing 换取短期 OIDC 令牌
     steps:

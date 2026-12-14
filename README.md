@@ -30,14 +30,14 @@
 
 ```bash
 # 独立命令行工具：装进由 uv 管理的隔离环境
-uv tool install "mini-agent[web]"
+uv tool install "mini-agent-toolkit[web]"
 
 # 或安装进已有虚拟环境
-pip install "mini-agent[web]"
+pip install "mini-agent-toolkit[web]"
 
 # 尚未发布到 PyPI 时，可直接从 git 仓库安装
-uv tool install "mini-agent[web] @ git+https://example.com/your-org/mini-agent.git"
-# 也可先构建本地 wheel 再安装：uv build && pip install "dist/mini_agent-*.whl[web]"
+uv tool install "mini-agent-toolkit[web] @ git+https://example.com/your-org/mini-agent.git"
+# 也可先构建本地 wheel 再安装：uv build && pip install "dist/mini_agent_toolkit-*.whl[web]"
 ```
 
 安装后准备好密钥即可运行（默认配置会读取这些环境变量）：
@@ -171,7 +171,7 @@ uv build                    # 生成 sdist 与 wheel 到 dist/
 uv publish                  # 发布到 PyPI（需先配置凭据）
 ```
 
-wheel 自带前端与默认配置，发布后用户 `pip install mini-agent[web]` 即可直接使用，
+wheel 自带前端与默认配置，发布后用户 `pip install mini-agent-toolkit[web]` 即可直接使用，
 无需克隆仓库。可用下面的方式验证打包产物是否完整：
 
 ```bash
