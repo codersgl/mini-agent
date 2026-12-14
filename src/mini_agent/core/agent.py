@@ -337,6 +337,11 @@ class Agent:
         cancel: CancelToken | None = None,
     ) -> Iterator[RunEvent]:
         """主循环本体；``run`` 与 ``run_stream`` 共享同一套语义。"""
+        if self._unanswered_tool_requests():
+            raise MiniAgentError(
+                "该会话有尚未应答的工具调用（挂起的后台任务回合未结束），"
+                "请等待续跑完成后再发送消息。"
+            )
         self._history.append(
             UserMessage(content=message, attachments=list(attachments or []))
         )
@@ -574,6 +579,15 @@ class Agent:
             if suspended:
                 return
         yield from self._event_loop(streaming=streaming, cancel=cancel)
+
+    def has_unanswered_tool_requests(self) -> bool:
+        """历史里是否有尚未应答的 tool_call（挂起型回合还没被 resume）。
+
+        挂起期间（如 ``background_bash_wait``）该会话的新回合会被拒绝：若在
+        未应答的 assistant tool_call 之后直接追加 ``UserMessage``，消息序列会变成
+        `assistant(tool_calls) → user`，OpenAI 兼容接口会以 400 拒绝整个请求。
+        """
+        return bool(self._unanswered_tool_requests())
 
     def _unanswered_tool_requests(self) -> list[ToolRequest]:
         """最近一条带 tool_calls 的 assistant 消息里尚未被应答的调用。"""

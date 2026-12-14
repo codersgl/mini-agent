@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import threading
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -31,6 +32,8 @@ from ...core.messages import ImageAttachment
 from ...storage import SqliteHistoryStore
 from .security import SecurityConfig, SecurityMiddleware
 from .sessions import Session, SessionManager
+
+logger = logging.getLogger(__name__)
 
 # 版本号唯一来源是 pyproject.toml；这里读取已安装分发的元数据，避免硬编码漂移。
 try:
@@ -235,6 +238,23 @@ def _messages(session: Session) -> list[dict[str, Any]]:
     return [message.to_dict() for message in session.agent.history]
 
 
+_SUSPENDED_TURN_DETAIL = (
+    "该会话正在等待后台任务（background_bash_wait）完成后自动续跑，"
+    "请等续跑完成后再发送消息。"
+)
+
+
+def _reject_if_suspended(session: Session) -> None:
+    """挂起型回合尚未续跑时拒绝新消息。
+
+    挂起时最后一个 assistant 消息的 tool_call 还没有 ToolResponse；此时若直接
+    追加 UserMessage，消息序列会变成 assistant(tool_calls) → user，provider 会以
+    400 拒绝整个请求（SSE 随之断开，前端只看到“网络错误”）。
+    """
+    if session.agent.has_unanswered_tool_requests():
+        raise HTTPException(status_code=409, detail=_SUSPENDED_TURN_DETAIL)
+
+
 def _available_provider_infos(manager: SessionManager) -> list[ProviderInfo]:
     """当前配置里可切换的 provider 列表（只暴露非敏感字段）。"""
     settings = manager.settings
@@ -409,6 +429,7 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
     session = manager.get(session_id)
     attachments = _parse_attachments(body.images)
     with session.lock:
+        _reject_if_suspended(session)
         suspended_task: TaskSuspended | None = None
         reply = None
         try:
@@ -593,6 +614,9 @@ def _sse_events(
             manager.schedule_title(session_id, first_user_text)
     except MiniAgentError as exc:
         yield _sse({"type": "error", "detail": str(exc)})
+    except Exception as exc:  # 流已开始，只能用 error 事件报告
+        logger.exception("SSE 生成过程中出现未预期错误")
+        yield _sse({"type": "error", "detail": f"{type(exc).__name__}: {exc}"})
 
 
 async def _stream_sse(
@@ -663,6 +687,7 @@ def stream_message(
     回合结束后追加一个 ``title`` 事件（会话标题）。"""
     manager = _manager(request)
     session = manager.get(session_id)
+    _reject_if_suspended(session)
     attachments = _parse_attachments(body.images)
     return StreamingResponse(
         _stream_sse(session_id, session, manager, body.message, attachments),

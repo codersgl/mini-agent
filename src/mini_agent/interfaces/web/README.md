@@ -169,6 +169,10 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 - `background_bash_wait` 为挂起型变体：`task_suspended` 事件后本回合结束；前端
   `pollTaskContinuation` 轮询 `GET /sessions/{id}/status` 的 `pending_continuation`，
   变为 false 后 `openSession` 重载。`task_submitted` 同样触发该轮询。
+- **挂起期间同会话不接受新的用户消息**：`POST /sessions/{id}/messages` 与
+  `.../messages/stream` 在会话有未应答的 tool_call 时返回 409（`pending_continuation`
+  之后由续跑自动继续）。否则 `UserMessage` 会直接追加到未应答的
+  `AssistantMessage.tool_calls` 之后，形成非法消息序列、被 provider 400 拒绝。
 - 全量输出落 `~/.mini-agent/tasks/<task_id>.log`，`output_preview` 截断后进上下文。
   工作目录=会话工作区 root，权限、钩子、`shell_environment_policy` 与 `bash` 一致。
 - 非流式 `POST /messages` 响应含 `suspended` / `task_id`；SSE 增 `task_submitted` /

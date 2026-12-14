@@ -452,8 +452,8 @@ class SqliteHistoryStore:
         self, *, session_id: str | None = None, state: str | None = None
     ) -> list[dict[str, Any]]:
         query = (
-            "SELECT task_id, session_id, tool_call_id, state, created_at, updated_at "
-            "FROM task_continuations WHERE 1=1"
+            "SELECT task_id, session_id, tool_call_id, state, kind, created_at, "
+            "updated_at FROM task_continuations WHERE 1=1"
         )
         params: list[Any] = []
         if session_id is not None:
@@ -471,8 +471,9 @@ class SqliteHistoryStore:
                 "session_id": row[1],
                 "tool_call_id": row[2],
                 "state": row[3],
-                "created_at": row[4],
-                "updated_at": row[5],
+                "kind": row[4],
+                "created_at": row[5],
+                "updated_at": row[6],
             }
             for row in rows
         ]

@@ -10,6 +10,7 @@ from mini_agent import (
     Agent,
     AgentConfig,
     AssistantMessage,
+    MiniAgentError,
     NotificationMessage,
     TaskSuspended,
     ToolRequest,
@@ -129,12 +130,37 @@ def test_background_bash_wait_still_suspends() -> None:
     events = list(agent.run_stream("run it"))
     assert isinstance(events[-1], TaskSuspended)
     assert not any(isinstance(m, ToolResponse) for m in agent.history)
+    assert agent.has_unanswered_tool_requests()
 
     follow = list(agent.resume("call_1", "等待型结果"))
     assert any(isinstance(e, RunFinished) for e in follow)
     assert any(
         isinstance(m, ToolResponse) and m.content == "等待型结果" for m in agent.history
     )
+    assert not agent.has_unanswered_tool_requests()
+
+
+def test_run_stream_rejects_new_turn_while_tool_call_unanswered() -> None:
+    """挂起型回合未续跑时不能直接开新回合（否则历史序列非法）。"""
+    model = ScriptedModel(
+        AssistantMessage(
+            content="",
+            tool_calls=[
+                ToolRequest(
+                    id="call_1",
+                    tool_name="background_bash_wait",
+                    params={"command": "echo hi"},
+                )
+            ],
+        )
+    )
+    agent = _agent(model, FakePort())
+
+    list(agent.run_stream("run it"))
+    before = len(agent.history)
+    with pytest.raises(MiniAgentError):
+        list(agent.run_stream("next question"))
+    assert len(agent.history) == before
 
 
 def test_background_tool_without_port_falls_back_to_tool_failure() -> None:
@@ -379,6 +405,73 @@ def test_worker_applies_shell_environment_policy(tmp_path: Path, monkeypatch) ->
     task = store.get_background_task("t1")
     assert task is not None and task["status"] == "succeeded"
     assert "leak-me" not in (task["output_preview"] or "")
+
+
+def test_web_rejects_message_while_background_bash_wait_suspended(
+    tmp_path: Path,
+) -> None:
+    """挂起型回合未续跑时，同会话新消息必须 409，且不能污染历史。"""
+    TestClient = pytest.importorskip("fastapi.testclient").TestClient
+
+    from mini_agent.interfaces.web import SecurityConfig, create_app
+
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.save("s1", [])
+    model = ScriptedModel(
+        AssistantMessage(
+            content="",
+            tool_calls=[
+                ToolRequest(
+                    id="call_1",
+                    tool_name="background_bash_wait",
+                    params={"command": "echo hi"},
+                )
+            ],
+        ),
+        AssistantMessage(content="续跑完成"),
+        AssistantMessage(content="下一轮回答"),
+    )
+
+    def factory(**kwargs):
+        return Agent(
+            model=model,
+            tools=default_registry(),
+            config=AgentConfig(system_prompt="test", context_window=1000),
+            history=kwargs.get("history"),
+        )
+
+    manager = SessionManager(store=store, factory=factory)
+    client = TestClient(
+        create_app(manager, static_dir=None, security=SecurityConfig(token="t"))
+    )
+    client.headers["Authorization"] = "Bearer t"
+
+    first = client.post("/sessions/s1/messages", json={"message": "go"})
+    assert first.status_code == 200
+    assert first.json()["suspended"] is True
+    before = len(store.load("s1"))
+
+    blocked = client.post("/sessions/s1/messages", json={"message": "又一条"})
+    assert blocked.status_code == 409
+    assert "等待" in blocked.json()["detail"]
+    assert len(store.load("s1")) == before
+
+    blocked_stream = client.post(
+        "/sessions/s1/messages/stream", json={"message": "又一条"}
+    )
+    assert blocked_stream.status_code == 409
+    assert len(store.load("s1")) == before
+
+    worker = BackgroundTaskWorker(
+        store, tasks_dir=tmp_path / "tasks", lease_seconds=30, poll_interval=0.01
+    )
+    assert worker.run_once() is True
+    assert manager.process_task_continuations() == 1
+    assert not manager.get("s1").agent.has_unanswered_tool_requests()
+
+    after = client.post("/sessions/s1/messages", json={"message": "继续"})
+    assert after.status_code == 200
+    assert after.json()["content"] == "下一轮回答"
 
 
 def test_web_task_endpoints_require_token(tmp_path: Path) -> None:
