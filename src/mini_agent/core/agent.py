@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Generator, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
@@ -373,7 +374,11 @@ class Agent:
 
         挂起时不给该调用填 ToolResponse（留待 ``resume`` 用同一 ``tool_call_id``
         配对），也不给同批后续调用填占位结果——它们属于同一挂起回合的未完成部分。
+        同一轮里的多个普通工具调用会并发执行（见 ``_can_run_parallel``）。
         """
+        if self._can_run_parallel(requests):
+            yield from self._handle_tool_requests_parallel(requests, cancel=cancel)
+            return False
         answered = 0
         suspended = False
         try:
@@ -470,6 +475,62 @@ class Agent:
             return False
         tool = self.tools.get(tool_name)
         return bool(getattr(tool, "schedules_task", False))
+
+    def _can_run_parallel(self, requests: Sequence[ToolRequest]) -> bool:
+        """这一批调用能否安全地并发执行：多个、且都不是调度型工具。
+
+        挂起型 / 后台任务型工具带调度副作用（要按顺序落库、挂起即停），仍走
+        原来的串行路径；其余普通工具互不依赖，可并发。
+        """
+        if len(requests) < 2:
+            return False
+        return not any(
+            self._is_deferred_tool(request.tool_name)
+            or self._is_task_tool(request.tool_name)
+            for request in requests
+        )
+
+    def _handle_tool_requests_parallel(
+        self, requests: Sequence[ToolRequest], *, cancel: CancelToken | None = None
+    ) -> Generator[RunEvent]:
+        """并发执行同一 assistant 消息里的多个普通 tool_call。
+
+        新模型（DeepSeek-V4.1-Flash-1214 起）会在一轮回复里同时下发多个相互独立
+        的 tool call 来减少等待；逐个串行执行会吃掉「并行工具调用」的时间收益。
+        这里用线程池同时执行，但事件与写回历史的顺序仍与请求顺序一致，行为与
+        串行路径一致（只有耗时不同）。
+        """
+        answered = 0
+        try:
+            for request in requests:
+                if cancel is not None:
+                    cancel.raise_if_cancelled()
+                yield ToolCallStarted(
+                    id=request.id,
+                    tool_name=request.tool_name,
+                    params=request.params,
+                )
+            with ThreadPoolExecutor(max_workers=min(len(requests), 8)) as pool:
+                futures = [
+                    pool.submit(self._execute, request, cancel=cancel)
+                    for request in requests
+                ]
+                results = [future.result() for future in futures]
+            for index, (request, result) in enumerate(
+                zip(requests, results, strict=True)
+            ):
+                self._history.append(result)
+                answered = index + 1
+                yield ToolCallFinished(id=request.id, content=result.content)
+        finally:
+            # 被中断时补齐占位结果，保证 tool_calls 与 tool 消息成对。
+            for request in requests[answered:]:
+                self._history.append(
+                    ToolResponse(
+                        content=INTERRUPTED_TOOL_RESULT,
+                        tool_call_id=request.id,
+                    )
+                )
 
     def resume(
         self,

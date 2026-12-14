@@ -281,3 +281,61 @@ def test_heuristic_fallback_counts_tool_schema_overhead() -> None:
 
     # 每次请求都会携带工具 schema，估算应把它计入，明显高于无工具时。
     assert with_tools.context_usage().tokens > without_tools.context_usage().tokens
+
+
+def test_parallel_tool_calls_run_concurrently() -> None:
+    """同一 assistant 消息的多个普通 tool call 应并发执行（新模型的并行工具调用）。"""
+    import threading
+
+    from mini_agent.tools import ToolRegistry
+
+    barrier = threading.Barrier(2, timeout=2)
+
+    class BarrierTool:
+        name = "barrier"
+        description = "wait at barrier"
+
+        def __init__(self):
+            self.parameters = {"type": "object", "properties": {}}
+
+        def __call__(self, params):
+            barrier.wait()
+            return params.get("text", "")
+
+    registry = ToolRegistry()
+    registry.register(BarrierTool())
+    requests = [
+        ToolRequest(id="c1", tool_name="barrier", params={"text": "a"}),
+        ToolRequest(id="c2", tool_name="barrier", params={"text": "b"}),
+    ]
+    model = FakeModel(
+        AssistantMessage(content="", tool_calls=requests),
+        AssistantMessage(content="done"),
+    )
+    agent = Agent(model=model, tools=registry, config=AgentConfig(system_prompt="test"))
+
+    response = agent.run("go")
+
+    assert response.content == "done"
+    tool_messages = [m for m in agent.history if m.type == "tool"]
+    assert [m.tool_call_id for m in tool_messages] == ["c1", "c2"]
+    assert [m.content for m in tool_messages] == ["a", "b"]
+
+
+def test_parallel_tool_calls_honor_cancel_token() -> None:
+    from mini_agent import Cancelled, CancelToken
+
+    requests = [
+        ToolRequest(id="c1", tool_name="echo", params={"text": "a"}),
+        ToolRequest(id="c2", tool_name="echo", params={"text": "b"}),
+    ]
+    agent = _agent(FakeModel())
+    token = CancelToken()
+    token.cancel()
+
+    with pytest.raises(Cancelled):
+        list(agent._handle_tool_requests_parallel(requests, cancel=token))
+
+    # 被中断时也要给所有调用补上占位结果，历史保持可继续使用。
+    tool_messages = [m for m in agent.history if m.type == "tool"]
+    assert [m.tool_call_id for m in tool_messages] == ["c1", "c2"]

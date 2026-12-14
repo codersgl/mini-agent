@@ -41,6 +41,7 @@ from .core.messages import (
 from .core.model import (
     ChatModel,
     MessageDone,
+    ModelInfo,
     ReasoningChunk,
     ReasoningEffortModel,
     StreamingChatModel,
@@ -71,6 +72,7 @@ __all__ = [
     "MessageDone",
     "MiniAgentError",
     "ModelConfig",
+    "ModelInfo",
     "NotificationMessage",
     "OpenAICompatibleModel",
     "ProviderConfig",

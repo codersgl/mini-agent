@@ -23,7 +23,7 @@ from ..core.messages import (
     ToolResponse,
     UserMessage,
 )
-from ..core.model import MessageDone, ModelEvent, ReasoningChunk, TextChunk
+from ..core.model import MessageDone, ModelEvent, ModelInfo, ReasoningChunk, TextChunk
 from ..core.tokens import TokenUsage
 from ..tools import ToolRegistry
 
@@ -51,31 +51,64 @@ def _token_usage(raw: Any) -> TokenUsage | None:
     )
 
 
-def _extract_context_window(info: Any) -> int | None:
-    """从 ``/models`` 返回的模型信息里取出 ``context_window``。
-
-    不同网关字段形态不一：可能是对象属性、``model_dump()`` 或普通 dict。
-    取不到或非法时返回 None。
-    """
-    if info is None:
-        return None
-    value: Any = None
+def _model_field(info: Any, name: str) -> Any:
+    """从 ``/models`` 返回的单个模型对象里读字段（属性 / dict / model_dump 均可）。"""
     if isinstance(info, dict):
-        value = info.get("context_window")
-    else:
-        value = getattr(info, "context_window", None)
-        if value is None:
-            dump = getattr(info, "model_dump", None)
-            if callable(dump):
-                try:
-                    value = dump().get("context_window")
-                except Exception:  # noqa: BLE001 - 探测失败按未知处理
-                    value = None
+        return info.get(name)
+    value = getattr(info, name, None)
+    if value is not None:
+        return value
+    dump = getattr(info, "model_dump", None)
+    if callable(dump):
+        try:
+            return dump().get(name)
+        except Exception:  # noqa: BLE001 - 探测失败按未知处理
+            return None
+    return None
+
+
+def _positive_int_or_none(value: Any) -> int | None:
     try:
         number = int(value)
     except (TypeError, ValueError):
         return None
     return number if number > 0 else None
+
+
+def _string_tuple(value: Any) -> tuple[str, ...]:
+    if isinstance(value, (list, tuple)):
+        return tuple(item for item in value if isinstance(item, str))
+    return ()
+
+
+def _extract_model_info(info: Any) -> ModelInfo | None:
+    """把 ``/models`` 的模型元数据解析成 :class:`ModelInfo`。
+
+    除 ``context_window`` 外，DeepSeek 新模型（DeepSeek-V4.1-Flash-1214 起）的
+    元数据还带 ``max_output_tokens``、``input_modalities`` 与 ``effort`` 档位。
+    不同网关字段形态不一：可能是对象属性、``model_dump()`` 或普通 dict；
+    缺字段时对应值留空。
+    """
+    if info is None:
+        return None
+    effort = _model_field(info, "effort")
+    default_effort = _model_field(effort, "default_level")
+    return ModelInfo(
+        context_window=_positive_int_or_none(_model_field(info, "context_window")),
+        max_output_tokens=_positive_int_or_none(
+            _model_field(info, "max_output_tokens")
+        ),
+        input_modalities=_string_tuple(_model_field(info, "input_modalities")),
+        output_modalities=_string_tuple(_model_field(info, "output_modalities")),
+        effort_levels=_string_tuple(_model_field(effort, "supported_levels")),
+        default_effort=default_effort if isinstance(default_effort, str) else None,
+    )
+
+
+def _extract_context_window(info: Any) -> int | None:
+    """从 ``/models`` 返回的模型信息里取出 ``context_window``。"""
+    parsed = _extract_model_info(info)
+    return parsed.context_window if parsed is not None else None
 
 
 def _delta_reasoning(delta: Any) -> str:
@@ -143,12 +176,8 @@ class OpenAICompatibleModel:
             with contextlib.suppress(Exception):
                 stream.close()
 
-    def fetch_context_window(self) -> int | None:
-        """向 provider 查询当前模型的上下文窗口（tokens）。
-
-        优先 ``models.retrieve``，失败再退回 ``models.list`` 中查找。部分网关
-        的 ``/models`` 不返回窗口信息，或接口不可用时返回 None，交由上层回退。
-        """
+    def _fetch_model_record(self) -> Any:
+        """向 provider 的 ``/models`` 取当前模型的原始记录；取不到返回 None。"""
         client = self.client
         with_options = getattr(client, "with_options", None)
         if callable(with_options):
@@ -176,7 +205,22 @@ class OpenAICompatibleModel:
                 ),
                 None,
             )
-        return _extract_context_window(info)
+        return info
+
+    def fetch_model_info(self) -> ModelInfo | None:
+        """向 provider 查询当前模型的元数据。
+
+        优先 ``models.retrieve``，失败再退回 ``models.list`` 中查找。DeepSeek
+        的 ``/models`` 会返回 ``context_window``、``max_output_tokens``、
+        ``input_modalities`` 与 ``effort`` 档位等能力声明（如 V4.1-Flash-1214）。
+        部分网关不返回元数据或接口不可用时返回 None，交由上层回退。
+        """
+        return _extract_model_info(self._fetch_model_record())
+
+    def fetch_context_window(self) -> int | None:
+        """向 provider 查询当前模型的上下文窗口（tokens）。"""
+        info = self.fetch_model_info()
+        return info.context_window if info is not None else None
 
     def __call__(self, messages: Sequence[Context]) -> AssistantMessage:
         self.last_usage = None

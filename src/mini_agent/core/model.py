@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from .messages import AssistantMessage, Context
+
+
+@dataclass(kw_only=True)
+class ModelInfo:
+    """从 provider ``/models`` 元数据解析出的模型能力（不可得的字段留空）。
+
+    DeepSeek 的 ``/models`` 会给出 ``context_window``、``max_output_tokens``、
+    ``input_modalities`` 与 ``effort.supported_levels`` / ``default_level`` 等
+    机器可读的能力声明（如 DeepSeek-V4.1-Flash-1214）。
+    """
+
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    input_modalities: tuple[str, ...] = field(default_factory=tuple)
+    output_modalities: tuple[str, ...] = field(default_factory=tuple)
+    effort_levels: tuple[str, ...] = field(default_factory=tuple)
+    default_effort: str | None = None
 
 
 class ChatModel(Protocol):

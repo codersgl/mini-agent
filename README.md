@@ -28,6 +28,8 @@
 - 支持在输入框**粘贴图片**随消息发送（多模态）：发送前本地压缩并显示缩略图预览，
   图片随消息写入历史并在气泡中展示；需模型支持图片输入（OpenAI vision 兼容格式）。
 - 思考强度可切换（默认 / 关闭 / 低 / 中 / 高 / 最高），并按 provider 映射参数。
+- 同一轮回复里的多个普通工具调用会**并发执行**（适配 DeepSeek-V4.1-Flash-1214 的
+  并行工具调用），事件与历史仍按请求顺序落盘。
 - 侧栏「设置」面板：模型（provider / model，可运行期切换）、外观主题
   （亮色 / 暗色 / 跟随系统）、思考强度、发送方式（Enter 或 ⌘/Ctrl+Enter 提交）
   与当前模型的上下文窗口集中配置。
@@ -108,6 +110,9 @@ CLI 用 `--trust-here` 信任当前目录；`mini-agent-web` 可用 `--trust-wor
     会先向 provider 的 `/models` 探测该模型的真实窗口（网关支持时，如
     `deepseek-flash` / `deepseek-v4-pro` 为 `1048576`），探测不到再退回内置模型表
     或默认值；显式配置始终优先。
+  - `deepseek-flash` 是 DeepSeek 的滚动别名：2026-12-14 起指向
+    **DeepSeek-V4.1-Flash-1214**（1M 上下文、384K 最大输出、支持图片输入）。详见
+    [`docs/models.md`](docs/models.md)。
   - `compact_keep_recent`：`/compact` 时保留的最近对话轮数。
   - `title_max_chars`：会话自动命名标题的最大字符数（默认 20）。
 - `[shell_environment_policy]`：`bash` 子进程的环境变量策略。
@@ -247,6 +252,7 @@ mini-agent 是一个**本地工具，以你的身份、你的权限运行，默�
 
 - [`docs/security.md`](docs/security.md)：安全模型与威胁边界
 - [`docs/container.md`](docs/container.md)：在容器里运行 mini-agent
+- [`docs/models.md`](docs/models.md)：DeepSeek 模型适配记录（DeepSeek-V4.1-Flash-1214）
 - [`src/mini_agent/README.md`](src/mini_agent/README.md)：包结构、分层约定与扩展指南
 - [`src/mini_agent/core/README.md`](src/mini_agent/core/README.md)：核心不变量、端口与事件模型
 - [`src/mini_agent/interfaces/README.md`](src/mini_agent/interfaces/README.md)：接口层职责

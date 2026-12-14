@@ -12,10 +12,14 @@ max_retries = 2
 
 [agent]
 provider = "deepseek"
+# deepseek-flash 是 DeepSeek 的滚动别名：当前指向 DeepSeek-V4.1-Flash-1214
+# （2026-12-14 发布；1M 上下文、384K 最大输出、支持 text/image 输入）。
 model = "deepseek-flash"
 # 启动目录下的 AGENTS.md 会追加到该基础提示词之后
 system_prompt = "You are a helpful assistant."
-# 思考强度：none|minimal|low|medium|high|xhigh|max；留空使用模型默认
+# 思考强度：none|minimal|low|medium|high|xhigh|max；留空使用模型默认。
+# DeepSeek 的 deepseek-flash 支持 none / low / high / max（默认 high），
+# 兼容映射：minimal -> low，medium / xhigh -> high。
 # reasoning_effort = "medium"
 # 上下文窗口大小（tokens），用于用量显示与压缩提示。
 # 留空则先向 provider /models 探测真实窗口（网关支持时），探测不到再按内置

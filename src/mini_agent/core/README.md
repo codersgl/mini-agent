@@ -52,7 +52,10 @@
 
 1. 追加 `UserMessage`。
 2. 循环调用模型，追加 `AssistantMessage`；某次回复没有 `tool_calls` 即结束本轮。
-3. 有 `tool_calls` 时逐个执行并追加 `ToolResponse`，进入下一轮。
+3. 有 `tool_calls` 时逐个执行并追加 `ToolResponse`，进入下一轮。同一 assistant
+   消息里的多个普通 tool call 用线程池并发执行（适配 DeepSeek-V4.1-Flash-1214 的
+   并行工具调用）；挂起型 / 后台任务型工具仍按原串行路径调度。事件与历史顺序
+   与请求顺序一致。
 
 循环不设步数上限，终止方式只有两种：模型不再请求工具，或用户主动中断
 （CLI 的 `Ctrl+C`、Web 断开连接）。中断由调用方控制，核心层不轮询取消信号。

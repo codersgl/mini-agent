@@ -100,7 +100,7 @@ class ProviderConfig:
 
 @dataclass
 class ModelConfig:
-    model_name: str = "deepseek-chat"
+    model_name: str = "deepseek-flash"
     provider: ProviderConfig = field(default_factory=ProviderConfig)
 
 
@@ -378,7 +378,7 @@ def load_settings(
     provider = _resolve_provider(provider_name, providers_raw)
 
     model_name = os.getenv("MINI_AGENT_MODEL") or agent_raw.get(
-        "model", "deepseek-chat"
+        "model", "deepseek-flash"
     )
 
     # 启动目录下的 AGENTS.md 作为项目级指令，追加到配置的基础系统提示词之后。

@@ -360,3 +360,72 @@ def test_fetch_context_window_returns_none_when_unavailable() -> None:
     model.client = SimpleNamespace(models=SimpleNamespace(retrieve=boom, list=boom))
 
     assert model.fetch_context_window() is None
+
+
+def test_extract_model_info_reads_deepseek_flash_metadata() -> None:
+    from mini_agent.providers.openai import _extract_model_info
+
+    info = {
+        "id": "deepseek-flash",
+        "name": "DeepSeek-V4.1-Flash",
+        "context_window": 1048576,
+        "max_output_tokens": 393216,
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"],
+        "effort": {
+            "supported_levels": ["low", "high", "max"],
+            "default_level": "high",
+        },
+    }
+    parsed = _extract_model_info(info)
+
+    assert parsed is not None
+    assert parsed.context_window == 1048576
+    assert parsed.max_output_tokens == 393216
+    assert parsed.input_modalities == ("text", "image")
+    assert parsed.output_modalities == ("text",)
+    assert parsed.effort_levels == ("low", "high", "max")
+    assert parsed.default_effort == "high"
+    assert _extract_model_info(None) is None
+
+
+def test_fetch_model_info_returns_all_metadata() -> None:
+    record = SimpleNamespace(
+        id="fake",
+        context_window=1048576,
+        max_output_tokens=393216,
+        input_modalities=["text", "image"],
+        output_modalities=["text"],
+        effort=SimpleNamespace(
+            supported_levels=["low", "high", "max"], default_level="high"
+        ),
+    )
+    model = _model([])
+    model.client = SimpleNamespace(
+        models=SimpleNamespace(
+            retrieve=lambda model_id, **kw: record,
+            list=lambda **kw: SimpleNamespace(data=[]),
+        )
+    )
+
+    info = model.fetch_model_info()
+
+    assert info is not None
+    assert info.context_window == 1048576
+    assert info.max_output_tokens == 393216
+    assert info.input_modalities == ("text", "image")
+    assert info.effort_levels == ("low", "high", "max")
+    assert info.default_effort == "high"
+
+
+def test_extract_model_info_tolerates_model_dump_error() -> None:
+    from mini_agent.providers.openai import _extract_model_info
+
+    class BadDump:
+        def model_dump(self):
+            raise RuntimeError("boom")
+
+    parsed = _extract_model_info(BadDump())
+
+    assert parsed is not None
+    assert parsed.context_window is None
