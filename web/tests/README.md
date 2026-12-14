@@ -13,6 +13,7 @@
 | `tools.test.js` | 工具调用摘要 |
 | `utils.test.js` | 纯函数工具 |
 | `viewState.test.js` | 切换会话时视图/输入区状态推导 |
+| `modal.test.js` | 弹窗 Tab 焦点循环（`trapTabKey`） |
 
 ## 运行
 

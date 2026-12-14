@@ -7,6 +7,7 @@ import { formatTokens } from "../core/utils.js";
 
 /* 各会话已知的最近一次用量，切换会话时用来回显，避免请求被生成锁阻塞。 */
 const usageBySession = new Map();
+const MAX_USAGE_SESSIONS = 200;
 
 export function renderContextUsage(usage) {
   if (!usage || typeof usage !== "object") {
@@ -40,10 +41,15 @@ export function renderContextUsage(usage) {
       : `上下文约 ${formatTokens(tokens)} tokens`;
 }
 
-/* 记住某会话的用量（不立即渲染）。 */
+/* 记住某会话的用量（不立即渲染）。按 Map 插入顺序做有上限的 LRU。 */
 export function rememberContextUsage(sessionId, usage) {
-  if (sessionId && usage && typeof usage === "object") {
-    usageBySession.set(sessionId, usage);
+  if (!sessionId || !usage || typeof usage !== "object") {
+    return;
+  }
+  usageBySession.delete(sessionId);
+  usageBySession.set(sessionId, usage);
+  while (usageBySession.size > MAX_USAGE_SESSIONS) {
+    usageBySession.delete(usageBySession.keys().next().value);
   }
 }
 

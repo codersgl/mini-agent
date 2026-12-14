@@ -1004,6 +1004,15 @@ export async function deleteSession(sessionId) {
   if (!sessionId || isStreaming(sessionId)) {
     return;
   }
+  const ok = await confirmModal({
+    title: "删除会话",
+    message: "确定删除这个会话？聊天记录将被永久删除，此操作不可撤销。",
+    confirmText: "删除",
+    danger: true,
+  });
+  if (!ok) {
+    return;
+  }
   const wasActive = sessionId === state.sessionId;
   try {
     await api(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });

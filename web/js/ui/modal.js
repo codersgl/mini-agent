@@ -1,5 +1,37 @@
 /* 应用内弹窗：替代浏览器原生 alert / prompt / confirm，风格与整体 UI 一致。 */
 
+let titleSeq = 0;
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/* 让 Tab 键在 dialog 内循环，避免 aria-modal 打开时焦点跑到被遮住的背景控件。 */
+export function trapTabKey(dialog, event) {
+  if (event.key !== "Tab") {
+    return;
+  }
+  const focusable = Array.from(dialog.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    (element) => element.getClientRects().length > 0,
+  );
+  if (focusable.length === 0) {
+    event.preventDefault();
+    dialog.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (!dialog.contains(document.activeElement)) {
+    event.preventDefault();
+    first.focus();
+  } else if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function makeButton(text, kind) {
   const button = document.createElement("button");
   button.type = "button";
@@ -26,12 +58,17 @@ function buildShell(title) {
   dialog.className = "modal";
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
+  dialog.tabIndex = -1;
 
   if (title) {
     const heading = document.createElement("h2");
     heading.className = "modal-title";
     heading.textContent = title;
+    heading.id = `modal-title-${++titleSeq}`;
+    dialog.setAttribute("aria-labelledby", heading.id);
     dialog.append(heading);
+  } else {
+    dialog.setAttribute("aria-label", "对话框");
   }
   overlay.append(dialog);
   return { overlay, dialog };
@@ -62,17 +99,25 @@ export function confirmModal({
     actions.append(cancel, ok);
     dialog.append(actions);
 
+    const previousFocus = document.activeElement;
     const close = (value) => {
       document.removeEventListener("keydown", onKey);
       removeOverlay(overlay);
+      previousFocus?.focus?.();
       resolve(value);
     };
     const onKey = (event) => {
       if (event.key === "Escape") {
         close(false);
       } else if (event.key === "Enter") {
+        // 焦点在按钮上时交给按钮自己的 click，避免在「取消」上按回车却确认了。
+        if (document.activeElement?.tagName === "BUTTON") {
+          return;
+        }
         event.preventDefault();
         close(true);
+      } else if (event.key === "Tab") {
+        trapTabKey(dialog, event);
       }
     };
 
@@ -148,14 +193,18 @@ export function formModal({
       error.textContent = text;
       error.hidden = false;
     };
+    const previousFocus = document.activeElement;
     const close = (value) => {
       document.removeEventListener("keydown", onKey);
       removeOverlay(overlay);
+      previousFocus?.focus?.();
       resolve(value);
     };
     const onKey = (event) => {
       if (event.key === "Escape") {
         close(null);
+      } else if (event.key === "Tab") {
+        trapTabKey(dialog, event);
       }
     };
 

@@ -7,6 +7,7 @@
 
 import { api } from "../core/api.js";
 import { escapeHtml } from "../core/utils.js";
+import { trapTabKey } from "./modal.js";
 
 const FOLDER_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
@@ -44,9 +45,12 @@ export function workspaceFormModal({ onSubmit } = {}) {
     dialog.className = "modal modal-browser";
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "workspace-modal-title");
+    dialog.tabIndex = -1;
 
     const heading = document.createElement("h2");
     heading.className = "modal-title";
+    heading.id = "workspace-modal-title";
     heading.textContent = "新建工作区";
 
     const form = document.createElement("form");
@@ -126,16 +130,20 @@ export function workspaceFormModal({ onSubmit } = {}) {
       error.hidden = true;
     };
 
+    const previousFocus = document.activeElement;
     const close = (value) => {
       document.removeEventListener("keydown", onKey);
       overlay.classList.remove("visible");
       window.setTimeout(() => overlay.remove(), 200);
+      previousFocus?.focus?.();
       resolve(value);
     };
 
     const onKey = (event) => {
       if (event.key === "Escape") {
         close(null);
+      } else if (event.key === "Tab") {
+        trapTabKey(dialog, event);
       }
     };
 
@@ -265,6 +273,7 @@ export function workspaceFormModal({ onSubmit } = {}) {
 
     document.body.append(overlay);
     requestAnimationFrame(() => overlay.classList.add("visible"));
+    pathInput.focus();
     load();
   });
 }

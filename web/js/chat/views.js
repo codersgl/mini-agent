@@ -6,10 +6,20 @@
  */
 
 import { els } from "../core/dom.js";
+import { state } from "../core/state.js";
 
-const views = new Map(); // sessionId -> HTMLElement(.session-view)
+const views = new Map(); // sessionId -> HTMLElement(.session-view)（Map 的插入顺序即 LRU 顺序）
 const scrollTops = new Map(); // sessionId -> 上次滚动位置
 let currentId = null;
+
+/* 非当前、非生成中的会话视图最多缓存这么多个：长期使用时不至于把每个打开过的
+ * 会话的整棵 DOM 都永久留在内存里。正在生成的视图不能回收，切回即用。 */
+const MAX_CACHED_VIEWS = 8;
+
+function touch(sessionId, view) {
+  views.delete(sessionId);
+  views.set(sessionId, view);
+}
 
 export function getView(sessionId) {
   let view = views.get(sessionId);
@@ -18,8 +28,28 @@ export function getView(sessionId) {
     view.className = "session-view";
     view.dataset.sessionId = sessionId;
     views.set(sessionId, view);
+  } else {
+    touch(sessionId, view);
   }
   return view;
+}
+
+/* 淘汰最久未用的会话视图：不碰当前会话与正在后台生成的会话。 */
+function trimViewCache() {
+  if (views.size <= MAX_CACHED_VIEWS) {
+    return;
+  }
+  for (const id of [...views.keys()]) {
+    if (views.size <= MAX_CACHED_VIEWS) {
+      break;
+    }
+    if (id === currentId || state.streams.has(id)) {
+      continue;
+    }
+    views.get(id)?.remove();
+    views.delete(id);
+    scrollTops.delete(id);
+  }
 }
 
 export function currentView() {
@@ -43,6 +73,7 @@ export function showView(sessionId) {
   // 新视图默认贴底；恢复过的视图回到上次位置。
   els.messages.scrollTop =
     scrollTops.get(sessionId) ?? els.messages.scrollHeight;
+  trimViewCache();
   return view;
 }
 
