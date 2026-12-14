@@ -289,6 +289,40 @@ def test_migrates_legacy_db_without_title_column(tmp_path: Path) -> None:
     assert store.load("s1") == []
 
 
+def test_migrates_legacy_session_turns_without_base_revision(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "legacy_turns.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session_turns ("
+        "turn_id TEXT PRIMARY KEY, "
+        "session_id TEXT NOT NULL, "
+        "seq INTEGER NOT NULL, "
+        "kind TEXT NOT NULL, "
+        "payload TEXT NOT NULL DEFAULT '{}', "
+        "state TEXT NOT NULL DEFAULT 'queued', "
+        "attempts INTEGER NOT NULL DEFAULT 0, "
+        "available_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "lease_owner TEXT, "
+        "lease_until TEXT, "
+        "last_error TEXT, "
+        "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "UNIQUE (session_id, seq))"
+    )
+    conn.commit()
+    conn.close()
+
+    store = SqliteHistoryStore(path)
+    store.save("s1", [])
+    turn_id = store.enqueue_session_turn("s1", "user", {"message": "hi"})
+
+    assert store.get_session_turn(turn_id)["base_revision"] == 0
+    assert store.claim_session_turn(turn_id, "worker-1") is True
+    assert store.get_session_turn(turn_id)["base_revision"] == 1
+
+
 def test_in_memory_store_supports_titles() -> None:
     store = InMemoryHistoryStore()
     store.set_title("s1", "标题")

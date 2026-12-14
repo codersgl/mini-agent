@@ -1,8 +1,8 @@
 """Agent 的工具调用执行（从 agent.py 拆出的职责分片）。
 
-``_handle_tool_requests`` 的统一调度路径（普通 / notify / resume）、并行工具调用
-与单个工具的执行（含异常转 ToolResponse）。只依赖 ``self._host`` 的
-``_history`` / ``tools`` / ``_deferred_port`` 等字段。
+``handle_tool_requests`` 的统一调度路径（普通 / notify / resume）、并行工具调用
+与单个工具的执行（含异常转 ToolResponse）。只依赖 ``self._state`` 的
+``history`` / ``tools`` / ``deferred_port`` 等字段。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
-from .agent_host import AgentHost
+from .agent_state import AgentState
 from .cancel import Cancelled, CancelToken
 from .events import (
     RunEvent,
@@ -27,10 +27,10 @@ INTERRUPTED_TOOL_RESULT = "工具调用被中断，未产生结果。"
 class AgentToolExecution:
     """工具调用执行：串行/并行、挂起型与通知型后台任务的统一处理。"""
 
-    def __init__(self, host: AgentHost) -> None:
-        self._host = host
+    def __init__(self, state: AgentState) -> None:
+        self._state = state
 
-    def _handle_tool_requests(
+    def handle_tool_requests(
         self, requests: Sequence[ToolRequest], *, cancel: CancelToken | None = None
     ) -> Generator[RunEvent, None, bool]:
         """执行一批 tool_call；遇到挂起型工具则挂起并返回 True。
@@ -40,7 +40,7 @@ class AgentToolExecution:
         同一轮里的多个普通工具调用会并发执行（见 ``_can_run_parallel``）。
         """
         if self._can_run_parallel(requests):
-            yield from self._handle_tool_requests_parallel(requests, cancel=cancel)
+            yield from self.handle_tool_requests_parallel(requests, cancel=cancel)
             return False
         answered = 0
         suspended = False
@@ -53,10 +53,10 @@ class AgentToolExecution:
                     tool_name=request.tool_name,
                     params=request.params,
                 )
-                task_mode = self._task_mode(request.tool_name)
+                task_mode = self.task_mode(request.tool_name)
                 if task_mode is not None:
                     try:
-                        task_id = self._host._deferred_port.schedule(
+                        task_id = self._state.deferred_port.schedule(
                             tool_call_id=request.id,
                             tool_name=request.tool_name,
                             params=request.params,
@@ -66,7 +66,7 @@ class AgentToolExecution:
                             content=f"Tool '{request.tool_name}' failed: {exc}",
                             tool_call_id=request.id,
                         )
-                        self._host._history.append(result)
+                        self._state.append_message(result)
                         answered = index + 1
                         yield ToolCallFinished(id=request.id, content=result.content)
                         continue
@@ -87,19 +87,19 @@ class AgentToolExecution:
                         tool_name=request.tool_name,
                         params=request.params,
                     )
-                    task_tool = self._host.tools.get(request.tool_name)
+                    task_tool = self._state.tools.get(request.tool_name)
                     ack = (
                         task_tool.submitted_ack(task_id)
                         if task_tool is not None
                         else f"已提交后台任务 {task_id}。"
                     )
                     result = ToolResponse(content=ack, tool_call_id=request.id)
-                    self._host._history.append(result)
+                    self._state.append_message(result)
                     answered = index + 1
                     yield ToolCallFinished(id=request.id, content=result.content)
                     continue
                 result = self._execute(request, cancel=cancel)
-                self._host._history.append(result)
+                self._state.append_message(result)
                 answered = index + 1
                 yield ToolCallFinished(id=request.id, content=result.content)
         finally:
@@ -107,7 +107,7 @@ class AgentToolExecution:
                 # 被中断时补齐占位结果，保证 tool_calls 与 tool 消息成对，
                 # 历史仍可被后续请求正常复用。
                 for request in requests[answered:]:
-                    self._host._history.append(
+                    self._state.append_message(
                         ToolResponse(
                             content=INTERRUPTED_TOOL_RESULT,
                             tool_call_id=request.id,
@@ -115,15 +115,15 @@ class AgentToolExecution:
                     )
         return False
 
-    def _task_mode(self, tool_name: str) -> str | None:
+    def task_mode(self, tool_name: str) -> str | None:
         """统一的「后台任务工具」模式：None / "notify" / "resume"。
 
         优先读 ``Tool.task_mode``；同时兼容旧的 deferred / schedules_task 两个
         互斥 ClassVar（老代码仍按它们声明）。
         """
-        if self._host._deferred_port is None:
+        if self._state.deferred_port is None:
             return None
-        tool = self._host.tools.get(tool_name)
+        tool = self._state.tools.get(tool_name)
         if tool is None:
             return None
         mode = getattr(tool, "task_mode", None)
@@ -136,10 +136,10 @@ class AgentToolExecution:
         return None
 
     def _is_deferred_tool(self, tool_name: str) -> bool:
-        return self._task_mode(tool_name) == "resume"
+        return self.task_mode(tool_name) == "resume"
 
     def _is_task_tool(self, tool_name: str) -> bool:
-        return self._task_mode(tool_name) == "notify"
+        return self.task_mode(tool_name) == "notify"
 
     def _can_run_parallel(self, requests: Sequence[ToolRequest]) -> bool:
         """这一批调用能否安全地并发执行：多个、且都不是调度型工具。
@@ -150,10 +150,10 @@ class AgentToolExecution:
         if len(requests) < 2:
             return False
         return not any(
-            self._task_mode(request.tool_name) is not None for request in requests
+            self.task_mode(request.tool_name) is not None for request in requests
         )
 
-    def _handle_tool_requests_parallel(
+    def handle_tool_requests_parallel(
         self, requests: Sequence[ToolRequest], *, cancel: CancelToken | None = None
     ) -> Generator[RunEvent]:
         """并发执行同一 assistant 消息里的多个普通 tool_call。
@@ -182,13 +182,13 @@ class AgentToolExecution:
             for index, (request, result) in enumerate(
                 zip(requests, results, strict=True)
             ):
-                self._host._history.append(result)
+                self._state.append_message(result)
                 answered = index + 1
                 yield ToolCallFinished(id=request.id, content=result.content)
         finally:
             # 被中断时补齐占位结果，保证 tool_calls 与 tool 消息成对。
             for request in requests[answered:]:
-                self._host._history.append(
+                self._state.append_message(
                     ToolResponse(
                         content=INTERRUPTED_TOOL_RESULT,
                         tool_call_id=request.id,
@@ -200,7 +200,7 @@ class AgentToolExecution:
     ) -> ToolResponse:
         if cancel is not None:
             cancel.raise_if_cancelled()
-        tool = self._host.tools.get(request.tool_name)
+        tool = self._state.tools.get(request.tool_name)
         if tool is None:
             content = f"Unknown tool: {request.tool_name}"
         else:

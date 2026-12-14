@@ -671,7 +671,7 @@ def test_agent_accepts_task_mode_only_tool() -> None:
     events = list(agent.run_stream("go"))
 
     assert any(isinstance(e, TaskSubmitted) for e in events)
-    assert agent._task_mode("mode_only") == "notify"
+    assert agent._tool_execution.task_mode("mode_only") == "notify"
 
 
 def test_turn_scheduler_defers_notify_while_turn_suspended(

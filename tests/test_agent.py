@@ -348,7 +348,9 @@ def test_parallel_tool_calls_honor_cancel_token() -> None:
     token.cancel()
 
     with pytest.raises(Cancelled):
-        list(agent._handle_tool_requests_parallel(requests, cancel=token))
+        list(
+            agent._tool_execution.handle_tool_requests_parallel(requests, cancel=token)
+        )
 
     # 被中断时也要给所有调用补上占位结果，历史保持可继续使用。
     tool_messages = [m for m in agent.history if m.type == "tool"]

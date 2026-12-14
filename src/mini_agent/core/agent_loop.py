@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 
-from .agent_host import AgentHost
+from .agent_model_call import AgentModelCall
+from .agent_state import AgentState
+from .agent_tool_exec import AgentToolExecution
+from .agent_usage import AgentContextUsage
 from .cancel import CancelToken
 from .errors import MiniAgentError
 from .events import RunEvent, RunFinished
@@ -25,8 +28,17 @@ from .messages import (
 class AgentLoop:
     """Agent 主循环：run / run_stream 入口、事件守卫、续跑与模型调用。"""
 
-    def __init__(self, host: AgentHost) -> None:
-        self._host = host
+    def __init__(
+        self,
+        state: AgentState,
+        model_call: AgentModelCall,
+        tool_exec: AgentToolExecution,
+        usage: AgentContextUsage,
+    ) -> None:
+        self._state = state
+        self._model_call = model_call
+        self._tool_exec = tool_exec
+        self._usage = usage
 
     def run(
         self,
@@ -77,9 +89,9 @@ class AgentLoop:
                 "该会话有尚未应答的工具调用（挂起的后台任务回合未结束），"
                 "请等待续跑完成后再发送消息。"
             )
-        before_len = len(self._host._history)
-        snapshot = self._host._context_usage_snapshot
-        self._host._history.append(
+        before_len = len(self._state.history)
+        snapshot = self._state.context_usage_snapshot
+        self._state.append_message(
             UserMessage(content=message, attachments=list(attachments or []))
         )
         yield from self._guarded_events(
@@ -95,13 +107,13 @@ class AgentLoop:
         """回合级事务边界：普通异常时把本回合追加的历史与用量快照回滚。
 
         ``Cancelled`` 是 BaseException，不进 ``except Exception`` —— 中断后的
-        占位结果语义（``_handle_tool_requests`` 的 finally 已补齐）保持不变。
+        占位结果语义（``handle_tool_requests`` 的 finally 已补齐）保持不变。
         """
         try:
             yield from events
         except Exception:
-            del self._host._history[before_len:]
-            self._host._context_usage_snapshot = snapshot
+            self._state.truncate_history(before_len)
+            self._state.context_usage_snapshot = snapshot
             raise
 
     def _event_loop(
@@ -111,21 +123,21 @@ class AgentLoop:
         while True:
             if cancel is not None:
                 cancel.raise_if_cancelled()
-            response, usage = yield from self._host._call_model(
+            response, usage = yield from self._model_call.call_model(
                 streaming=streaming, cancel=cancel
             )
-            self._host._history.append(response)
+            self._state.append_message(response)
             if usage is not None:
                 # prompt + completion 约等于下一步请求要发送的完整上下文规模。
-                self._host._context_usage_snapshot = (
+                self._state.context_usage_snapshot = (
                     usage.prompt_tokens + usage.completion_tokens,
-                    len(self._host._history),
+                    len(self._state.history),
                 )
             if not response.tool_calls:
-                yield RunFinished(message=response, usage=self._host.context_usage())
+                yield RunFinished(message=response, usage=self._usage.context_usage())
                 return
 
-            suspended = yield from self._host._handle_tool_requests(
+            suspended = yield from self._tool_exec.handle_tool_requests(
                 response.tool_calls, cancel=cancel
             )
             if suspended:
@@ -144,9 +156,9 @@ class AgentLoop:
         ``content`` 是后台任务完成后要回传给模型的工具结果；与 ``run_stream``
         一样产出 RunEvent（若再遇到挂起型调用，会再次以 TaskSuspended 结束）。
         """
-        before_len = len(self._host._history)
-        snapshot = self._host._context_usage_snapshot
-        self._host._history.append(
+        before_len = len(self._state.history)
+        snapshot = self._state.context_usage_snapshot
+        self._state.append_message(
             ToolResponse(content=content, tool_call_id=tool_call_id)
         )
         return self._guarded_events(
@@ -174,9 +186,9 @@ class AgentLoop:
                 "该会话有尚未应答的工具调用（挂起的后台任务回合未结束），"
                 "请等待续跑完成后再发送消息。"
             )
-        before_len = len(self._host._history)
-        snapshot = self._host._context_usage_snapshot
-        self._host._history.append(NotificationMessage(content=content))
+        before_len = len(self._state.history)
+        snapshot = self._state.context_usage_snapshot
+        self._state.append_message(NotificationMessage(content=content))
         return self._guarded_events(
             self._event_loop(streaming=streaming, cancel=cancel), before_len, snapshot
         )
@@ -188,7 +200,7 @@ class AgentLoop:
             remaining = self._unanswered_tool_requests()
             if not remaining:
                 break
-            suspended = yield from self._host._handle_tool_requests(
+            suspended = yield from self._tool_exec.handle_tool_requests(
                 remaining, cancel=cancel
             )
             if suspended:
@@ -206,12 +218,12 @@ class AgentLoop:
 
     def _unanswered_tool_requests(self) -> list[ToolRequest]:
         """最近一条带 tool_calls 的 assistant 消息里尚未被应答的调用。"""
-        for index in range(len(self._host._history) - 1, -1, -1):
-            message = self._host._history[index]
+        for index in range(len(self._state.history) - 1, -1, -1):
+            message = self._state.history[index]
             if isinstance(message, AssistantMessage) and message.tool_calls:
                 answered = {
                     item.tool_call_id
-                    for item in self._host._history[index + 1 :]
+                    for item in self._state.history[index + 1 :]
                     if isinstance(item, ToolResponse)
                 }
                 return [tc for tc in message.tool_calls if tc.id not in answered]

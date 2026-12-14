@@ -10,7 +10,8 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .agent_host import AgentHost
+from .agent_state import AgentState
+from .agent_usage import AgentContextUsage
 from .errors import MiniAgentError
 from .messages import (
     AssistantMessage,
@@ -88,11 +89,27 @@ def _render_transcript(messages: Sequence[Context]) -> str:
     return "\n\n".join(blocks)
 
 
+def plain_completion(state: AgentState, prompt: Sequence[Context]) -> AssistantMessage:
+    """纯粹要文本的调用（摘要、标题）：支持时临时关闭工具。
+
+    避免模型在生成摘要或标题时又发起工具调用。
+    """
+    tool_control = state.model if isinstance(state.model, ToolControlModel) else None
+    if tool_control is not None:
+        tool_control.set_tools_enabled(False)
+    try:
+        return state.model(prompt)
+    finally:
+        if tool_control is not None:
+            tool_control.set_tools_enabled(True)
+
+
 class AgentCompaction:
     """上下文压缩：按轮次摘要较早对话，保留最近若干轮原文。"""
 
-    def __init__(self, host: AgentHost) -> None:
-        self._host = host
+    def __init__(self, state: AgentState, usage: AgentContextUsage) -> None:
+        self._state = state
+        self._usage = usage
 
     def compact(self, keep_recent: int | None = None) -> CompactResult:
         """用模型把较早的对话压缩成摘要，保留最近若干轮原文。
@@ -101,9 +118,9 @@ class AgentCompaction:
         摘要以 ``SummaryMessage`` 保存：既参与后续模型请求，也不会在界面上
         伪装成用户发言。
         """
-        before = self._host.context_usage()
-        turns = _split_turns(self._host._history[1:])
-        keep = max(1, keep_recent or self._host._config.compact_keep_recent)
+        before = self._usage.context_usage()
+        turns = _split_turns(self._state.history[1:])
+        keep = max(1, keep_recent or self._state.config.compact_keep_recent)
         if len(turns) <= keep:
             return CompactResult(
                 compacted=False,
@@ -118,13 +135,15 @@ class AgentCompaction:
         recent = [message for turn in turns[-keep:] for message in turn]
         summary = self._summarize(older)
 
-        self._host._history = [
-            self._host._system_prompt,
-            SummaryMessage(content=f"{SUMMARY_PREFIX}\n\n{summary}"),
-            *recent,
-        ]
-        self._host._context_usage_snapshot = None
-        after = self._host.context_usage()
+        self._state.replace_history(
+            [
+                self._state.system_prompt,
+                SummaryMessage(content=f"{SUMMARY_PREFIX}\n\n{summary}"),
+                *recent,
+            ]
+        )
+        self._state.context_usage_snapshot = None
+        after = self._usage.context_usage()
         return CompactResult(
             compacted=True,
             summarized_turns=len(older_turns),
@@ -142,24 +161,8 @@ class AgentCompaction:
                 content=f"{COMPACT_INSTRUCTION}\n\n--- 对话记录 ---\n{transcript}"
             ),
         ]
-        response = self._plain_completion(prompt)
+        response = plain_completion(self._state, prompt)
         summary = (response.content or "").strip()
         if not summary:
             raise MiniAgentError("模型没有返回可用的摘要，上下文未压缩")
         return summary
-
-    def _plain_completion(self, prompt: Sequence[Context]) -> AssistantMessage:
-        """纯粹要文本的调用（摘要、标题）：支持时临时关闭工具。
-
-        避免模型在生成摘要或标题时又发起工具调用。
-        """
-        tool_control = (
-            self._host.model if isinstance(self._host.model, ToolControlModel) else None
-        )
-        if tool_control is not None:
-            tool_control.set_tools_enabled(False)
-        try:
-            return self._host.model(prompt)
-        finally:
-            if tool_control is not None:
-                tool_control.set_tools_enabled(True)

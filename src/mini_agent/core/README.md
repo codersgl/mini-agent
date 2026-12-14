@@ -17,14 +17,14 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `agent.py` | `Agent`：主循环 API（`run` / `run_stream` / `notify` / `resume` / `reset`）+ 设置与属性；持有 6 个职责分片（组合，不再继承） |
-| `agent_host.py` | `AgentHost`：职责分片对 Agent 的最小协作 Protocol（共享状态 + 跨分片调用） |
+| `agent.py` | `Agent`：主循环 API（`run` / `run_stream` / `notify` / `resume` / `reset`）+ 设置与属性；持有 6 个职责分片与一份共享 `AgentState`（组合，不再继承） |
+| `agent_state.py` | `AgentState`：六个职责分片共享的 Agent 状态（真实类型字段 + `append_message` / `truncate_history`）；`ToolCatalog` / `ToolLike` / `DeferredTaskPort` 端口 |
 | `agent_loop.py` | `AgentLoop`：`run` / `run_stream` 入口、`_guarded_events` 回合事务、`_event_loop`、`resume` / `notify` |
-| `agent_model_call.py` | `AgentModelCall`：`_call_model` / `_stream_model`（流式 / 非流式 + cancel）与 `_noop` / `_chunk_to_event` |
+| `agent_model_call.py` | `AgentModelCall`：`call_model` / `_stream_model`（流式 / 非流式 + cancel）与 `_noop` / `_chunk_to_event` |
 | `agent_usage.py` | `AgentContextUsage`：`context_usage` / `_current_context_tokens` / `_tool_schema_tokens` |
-| `agent_compaction.py` | `AgentCompaction`：`compact` / `_summarize` / `_plain_completion`；`CompactResult` 与轮次切分/转写工具 |
+| `agent_compaction.py` | `AgentCompaction`：`compact` / `_summarize`；模块级 `plain_completion`；`CompactResult` 与轮次切分/转写工具 |
 | `agent_title.py` | `AgentTitle`：`first_user_text` / `suggest_title`；`build_title_prompt` / `clean_title` / `generate_title` |
-| `agent_tool_exec.py` | `AgentToolExecution`：`_handle_tool_requests`（串行 / 并行 / 挂起 / 通知）与 `_task_mode` / `_execute` |
+| `agent_tool_exec.py` | `AgentToolExecution`：`handle_tool_requests`（串行 / 并行 / 挂起 / 通知）与 `task_mode` / `_execute` |
 | `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage`、`NotificationMessage` |
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `TaskSubmitted` / `TaskSuspended` / `RunFinished` |
@@ -98,7 +98,7 @@
 ## 后台任务与通知回合
 
 - **提交即回执（通知型，主路径）**：`task_mode="notify"` 的工具（`background_bash`）在
-  `_handle_tool_requests` 里经 `DeferredTaskPort.schedule` 登记后立即得到 `task_id`，
+  `handle_tool_requests` 里经 `DeferredTaskPort.schedule` 登记后立即得到 `task_id`，
   yield `TaskSubmitted` 并补一条 `ToolResponse` 回执（`Tool.submitted_ack(task_id)`），
   本回合照常继续。任务到终态后由接口层把 `NotificationMessage` 追加进历史并调用
   `Agent.notify(content)`——**不追加 UserMessage**，直接从模型调用开始新回合。
