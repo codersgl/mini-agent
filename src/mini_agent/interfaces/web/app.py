@@ -375,9 +375,12 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
         except MiniAgentError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         manager.save(session_id, session.agent)
-        title = manager.ensure_title(session_id, session.agent)
         messages = _messages(session)
         usage = session.agent.context_usage()
+        first_user_text = session.agent.first_user_text()
+    # 标题与会话解耦：仅凭首条用户消息、用独立的无工具模型生成并落盘。
+    # 放到锁外，避免标题的模型往返占用会话锁。非流式接口契约需要同步返回标题。
+    title = manager.ensure_title_isolated(session_id, first_user_text)
     return ChatResponse(
         content=reply.content,
         messages=messages,
@@ -389,16 +392,16 @@ def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatRe
 @router.get("/sessions/{session_id}/messages")
 def get_history(session_id: str, request: Request) -> list[dict[str, Any]]:
     session = _manager(request).get(session_id)
-    # 加锁取一致快照：避免与正在进行的生成并发读取到半更新的历史。
-    with session.lock:
-        return _messages(session)
+    # 读取不加会话锁：``agent.history`` 返回的是列表快照，生成期间也能立即返回，
+    # 不会被整整一轮生成阻塞。写入仍由 ``session.lock`` 串行化，读到的是一致快照。
+    return _messages(session)
 
 
 @router.get("/sessions/{session_id}/context", response_model=ContextInfo)
 def get_context(session_id: str, request: Request) -> ContextInfo:
     session = _manager(request).get(session_id)
-    with session.lock:
-        usage = session.agent.context_usage()
+    # 同上：context_usage 基于历史快照估算，无需占用会话锁，避免生成期间被阻塞。
+    usage = session.agent.context_usage()
     return ContextInfo(**usage.to_dict())
 
 
@@ -406,8 +409,8 @@ def get_context(session_id: str, request: Request) -> ContextInfo:
 def get_session_settings(session_id: str, request: Request) -> SettingsInfo:
     manager = _manager(request)
     session = manager.get(session_id)
-    with session.lock:
-        return _settings_info(session, manager)
+    # 只读取不可变/近不可变的展示字段，不需要阻塞在生成锁上。
+    return _settings_info(session, manager)
 
 
 @router.patch("/sessions/{session_id}/settings", response_model=SettingsInfo)
@@ -499,27 +502,40 @@ def _sse_events(
     attachments: list[ImageAttachment] | None = None,
     cancel: CancelToken | None = None,
 ) -> Iterator[str]:
-    with session.lock:
-        stream = session.agent.run_stream(
-            message, attachments=attachments, cancel=cancel
-        )
-        try:
-            for event in stream:
-                yield _sse(event.to_dict())
-                # 客户端已断开时尽快收尾，释放会话锁并落盘已产生的部分。
-                if cancel is not None and cancel.is_cancelled():
-                    return
-            # 回合正常结束后再生成标题，用独立事件下发，避免标题生成的耗时拖慢 done。
-            title = manager.ensure_title(session_id, session.agent)
-            if title:
-                yield _sse({"type": "title", "title": title})
-        except MiniAgentError as exc:
-            yield _sse({"type": "error", "detail": str(exc)})
-        finally:
-            # 客户端中止（停止按钮）时关闭流：核心层会补齐中断的工具结果，
-            # 历史仍可复用；随后落盘已产生的部分。
-            stream.close()
-            manager.save(session_id, session.agent)
+    stream = session.agent.run_stream(message, attachments=attachments, cancel=cancel)
+    title_pending = False
+    first_user_text: str | None = None
+    try:
+        # 生成（会持续改 history）用会话锁串行化，防止同会话并发写互相交错。
+        with session.lock:
+            try:
+                for event in stream:
+                    payload = event.to_dict()
+                    if payload.get("type") == "done":
+                        # 仅“首个回合且尚无标题”才需要生成标题。把这个判断随 done
+                        # 下发给前端（title_pending），前端据此按需轮询标题，
+                        # 避免每一轮都无谓轮询。
+                        first_user_text = session.agent.first_user_text()
+                        pending = bool(first_user_text) and not manager.get_title(
+                            session_id
+                        )
+                        title_pending = pending
+                        payload["title_pending"] = pending
+                    yield _sse(payload)
+                    # 客户端已断开时尽快收尾，释放会话锁并落盘已产生的部分。
+                    if cancel is not None and cancel.is_cancelled():
+                        return
+            finally:
+                # 客户端中止（停止按钮）时关闭流：核心层会补齐中断的工具结果，
+                # 历史仍可复用；随后落盘已产生的部分。
+                stream.close()
+                manager.save(session_id, session.agent)
+        # 走到这里流即结束（done 之后立即关闭，**不再等待标题**）。标题改由后台线程
+        # 生成：与会话解耦、不占用本次请求/会话锁，前端按 title_pending 轮询取回。
+        if title_pending and first_user_text:
+            manager.schedule_title(session_id, first_user_text)
+    except MiniAgentError as exc:
+        yield _sse({"type": "error", "detail": str(exc)})
 
 
 async def _stream_sse(

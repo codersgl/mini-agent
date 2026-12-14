@@ -21,6 +21,10 @@
 与块级 `$$...$$` / `\[...\]` 数学公式用 KaTeX 渲染。这两个库的 vendor 方式见
 [vendor/README](../../vendor/README.md)。
 
+`renderMarkdown(text, { streaming })` 支持流式模式：`streaming: true` 时跳过
+highlight.js 与 KaTeX（只做转义与结构），把开销大的整段高亮/公式排版推迟到流结束
+时的最终渲染（`streaming: false`，默认），从而避免长回答/代码回答在流式期间卡顿。
+
 ## 安全（XSS）
 
 所有 Markdown 都先转义 HTML，再生成受控标签，避免把模型输出当作 HTML 执行。

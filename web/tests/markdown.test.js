@@ -181,3 +181,29 @@ test("code blocks fall back to escaped text without highlight.js", () => {
     assert.doesNotMatch(html, /hljs-keyword/);
   });
 });
+
+// ---- 流式渲染模式：跳过高亮 / 公式排版，只保留结构 ----
+
+test("streaming mode skips highlight.js and KaTeX but keeps structure", () => {
+  const fakeHljs = {
+    getLanguage: (name) => (name === "js" ? {} : undefined),
+    highlight: () => ({ value: '<span class="hljs-keyword">SHOULD_NOT_APPEAR</span>' }),
+  };
+  withGlobals({ hljs: fakeHljs, katex: fakeKatex }, () => {
+    // 代码块：结构（head / pre / code / 复制按钮）保留，但不做高亮。
+    const code = renderMarkdown("```js\nlet x = 1;\n```", { streaming: true });
+    assert.match(code, /class="hljs language-js"/);
+    assert.match(code, /let x = 1;/);
+    assert.match(code, /data-copy/);
+    assert.doesNotMatch(code, /hljs-keyword/);
+
+    // 行内公式：保留原文，不交给 KaTeX。
+    const math = renderMarkdown("能量 $E=mc^2$", { streaming: true });
+    assert.doesNotMatch(math, /katex-stub/);
+    assert.match(math, /\$E=mc\^2\$/);
+
+    // 默认（最终）渲染仍然做高亮与公式排版。
+    assert.match(renderMarkdown("```js\nlet x = 1;\n```"), /hljs-keyword/);
+    assert.match(renderMarkdown("能量 $E=mc^2$"), /katex-stub/);
+  });
+});

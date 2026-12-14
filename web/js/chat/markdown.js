@@ -8,7 +8,22 @@ const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const INLINE_MATH_RE =
   /\\\(([\s\S]+?)\\\)|(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\s$])\$(?!\$)/g;
 
-export function renderMarkdown(text) {
+/* 流式渲染标志：为 true 时跳过 highlight.js 与 KaTeX，只做轻量转义/结构。
+ * 这两个库对“整段文本”重新高亮/重新排版公式是流式卡顿的大头（代码块越多越慢），
+ * 因此把它推迟到流结束时的最终渲染（见 messages.js 的 flushAnswerRender）。 */
+let _streamingRender = false;
+
+export function renderMarkdown(text, { streaming = false } = {}) {
+  const previous = _streamingRender;
+  _streamingRender = streaming;
+  try {
+    return _renderMarkdown(text);
+  } finally {
+    _streamingRender = previous;
+  }
+}
+
+function _renderMarkdown(text) {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
   let html = "";
   let index = 0;
@@ -65,7 +80,7 @@ export function renderMarkdown(text) {
         quote.push(lines[index].replace(/^\s*>\s?/, ""));
         index += 1;
       }
-      html += `<blockquote>${renderMarkdown(quote.join("\n"))}</blockquote>`;
+      html += `<blockquote>${_renderMarkdown(quote.join("\n"))}</blockquote>`;
       continue;
     }
 
@@ -142,21 +157,25 @@ function renderInlineBlock(text) {
 
 function renderInline(text) {
   // 先把行内公式抽成占位符，避免其中的 * _ < > 等被强调/转义规则二次处理。
+  // 流式阶段跳过公式抽取（KaTeX 排版开销大），原样按文本显示，最终渲染再排版。
   const math = [];
-  const source = String(text ?? "").replace(
-    INLINE_MATH_RE,
-    (whole, parenTex, dollarTex) => {
-      const raw = parenTex != null ? parenTex : dollarTex;
-      const tex = raw.trim();
-      // 跳过空内容；$...$ 要求分隔符紧贴内容，规避「$5 到 $10」这类货币写法。
-      if (!tex || (parenTex == null && raw !== tex)) {
-        return whole;
-      }
-      const token = `\u0000MATH${math.length}\u0000`;
-      math.push(renderMath(tex, false));
-      return token;
-    },
-  );
+  let source = String(text ?? "");
+  if (!_streamingRender) {
+    source = source.replace(
+      INLINE_MATH_RE,
+      (whole, parenTex, dollarTex) => {
+        const raw = parenTex != null ? parenTex : dollarTex;
+        const tex = raw.trim();
+        // 跳过空内容；$...$ 要求分隔符紧贴内容，规避「$5 到 $10」这类货币写法。
+        if (!tex || (parenTex == null && raw !== tex)) {
+          return whole;
+        }
+        const token = `\u0000MATH${math.length}\u0000`;
+        math.push(renderMath(tex, false));
+        return token;
+      },
+    );
+  }
 
   let html = escapeHtml(source);
 
@@ -377,7 +396,9 @@ function renderCodeBlock(code, lang) {
     String(lang || "")
       .replace(/[^\w+#.-]/g, "")
       .slice(0, 24) || "text";
-  const highlighted = highlightCode(code, language);
+  const highlighted = _streamingRender
+    ? escapeHtml(code)
+    : highlightCode(code, language);
 
   return `
     <div class="code-block">
@@ -438,10 +459,10 @@ function renderMathBlock(tex) {
 }
 
 function renderMath(tex, display) {
-  const katex = globalThis.katex;
   const source = String(tex ?? "");
-  if (!katex || typeof katex.renderToString !== "function") {
-    // 未加载 KaTeX（如单元测试或脚本加载失败）时安全降级为原文。
+  const katex = globalThis.katex;
+  // 流式阶段或未加载 KaTeX 时，安全降级为原文（最终渲染时再排版）。
+  if (_streamingRender || !katex || typeof katex.renderToString !== "function") {
     const delimited = display ? `$$${source}$$` : `$${source}$`;
     return `<span class="math-fallback">${escapeHtml(delimited)}</span>`;
   }

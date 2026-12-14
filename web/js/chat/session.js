@@ -319,6 +319,54 @@ export function scheduleRefreshSessionList(delay = 120) {
   }, delay);
 }
 
+/* 回合结束后按需轮询会话标题。
+ *
+ * 标题已改为后台生成（流在 done 就关闭，不再等标题），所以这里在收到
+ * done.title_pending 时做一次有界轮询：拿到标题就更新顶栏并刷新侧栏，拿不到
+ * （失败/超时）就放弃。按 sessionId 去重，避免同一会话叠加多个轮询。 */
+const titlePolls = new Map(); // sessionId -> timerId
+
+export function pollSessionTitleAfterTurn(
+  sessionId,
+  { attempts = 10, interval = 600 } = {},
+) {
+  if (!sessionId) {
+    return;
+  }
+  const existing = titlePolls.get(sessionId);
+  if (existing) {
+    window.clearTimeout(existing);
+  }
+  let remaining = attempts;
+  const schedule = () => {
+    const timer = window.setTimeout(check, interval);
+    titlePolls.set(sessionId, timer);
+  };
+  const check = async () => {
+    remaining -= 1;
+    try {
+      const response = await api(`/sessions/${encodeURIComponent(sessionId)}`);
+      const data = await response.json();
+      if (data && data.title) {
+        titlePolls.delete(sessionId);
+        if (sessionId === state.sessionId) {
+          applyTitle(data.title);
+        }
+        scheduleRefreshSessionList();
+        return;
+      }
+    } catch (error) {
+      console.debug("轮询会话标题失败", error);
+    }
+    if (remaining > 0) {
+      schedule();
+    } else {
+      titlePolls.delete(sessionId);
+    }
+  };
+  schedule();
+}
+
 /* 折叠的工作区 id 集合（持久化到 localStorage）。 */
 function readCollapsedWorkspaces() {
   try {

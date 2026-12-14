@@ -16,7 +16,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `agent.py` | `Agent`：`run` / `run_stream` / `reset` / `compact` / `suggest_title` |
+| `agent.py` | `Agent`：`run` / `run_stream` / `reset` / `compact` / `suggest_title`；`generate_title`（与会话解耦的纯函数式标题生成） |
 | `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage` |
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
 | `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
@@ -105,6 +105,9 @@ provider 适配器会把 `reasoning_content` 回传给模型（DeepSeek 的要�
 - `Agent.suggest_title()` 根据首条用户消息生成简短标题，不改变会话历史；与摘要
   一样通过 `ToolControlModel` 临时关闭工具，纯文本返回后再清洗（去引号、限长）。
   首条消息过长时会先截断再命名，标题长度上限取自 `title_max_chars` 配置。
+- `generate_title(model, first_user_text, max_chars)` 是**与会话解耦**的标题生成
+  入口：只消费首条用户消息与一个模型，不读取任何 `Agent` 状态，供 Web 层在锁外用
+  独立的无工具模型生成标题复用。
 
 ## 消息序列化
 

@@ -8,7 +8,7 @@
 import { ASSISTANT_AVATAR, QUICK_PROMPTS } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { escapeHtml, formatDuration } from "../core/utils.js";
-import { followScroll, isNearBottom, scrollToBottom } from "../ui/scroll.js";
+import { followScroll, scrollToBottom } from "../ui/scroll.js";
 import { setChatTitle, titleIsDefault } from "../ui/title.js";
 import { renderMarkdown } from "./markdown.js";
 import { currentView } from "./views.js";
@@ -88,9 +88,11 @@ export function beginAssistant(ctx) {
   ctx.reasoningText = "";
   ctx.lastAnswerRender = 0;
   ctx.lastReasoningRender = 0;
-  // 记录已渲染过的文本：内容未变时跳过重渲染，避免重复解析。
+  // 记录已渲染过的文本与渲染模式：内容/模式未变时跳过重渲染，避免重复解析。
   ctx.renderedAnswerText = null;
+  ctx.renderedAnswerFinal = null;
   ctx.renderedReasoningText = null;
+  ctx.renderedReasoningFinal = null;
   ctx.startedAt = performance.now();
   ctx.reasoningStartedAt = 0;
   ctx.thinkingTimer = window.setInterval(() => {
@@ -119,7 +121,6 @@ export function appendText(ctx, text) {
   }
 
   const visible = ctx.view === currentView();
-  const stick = visible && isNearBottom();
   if (!ctx.current) {
     beginAssistant(ctx);
   }
@@ -131,7 +132,7 @@ export function appendText(ctx, text) {
   scheduleAnswerRender(ctx);
 
   if (visible) {
-    followScroll(stick);
+    followScroll();
   }
 }
 
@@ -141,7 +142,6 @@ export function appendReasoning(ctx, text) {
   }
 
   const visible = ctx.view === currentView();
-  const stick = visible && isNearBottom();
   if (!ctx.current) {
     beginAssistant(ctx);
   }
@@ -161,7 +161,7 @@ export function appendReasoning(ctx, text) {
   scheduleReasoningRender(ctx);
 
   if (visible) {
-    followScroll(stick);
+    followScroll();
   }
 }
 
@@ -209,14 +209,16 @@ function scheduleAnswerRender(ctx) {
   ctx.renderTimer = window.setTimeout(() => {
     ctx.renderTimer = 0;
     ctx.lastAnswerRender = performance.now();
+    // 流式过程中的间或渲染：跳过高亮/公式（streaming 模式），保持流畅。
     renderAnswer(ctx);
   }, wait);
 }
 
+/* 边界/结束时做一次“最终”渲染：补上代码高亮与 KaTeX 公式。 */
 export function flushAnswerRender(ctx) {
   cancelAnswerRender(ctx);
   ctx.lastAnswerRender = performance.now();
-  renderAnswer(ctx);
+  renderAnswer(ctx, true);
 }
 
 function cancelAnswerRender(ctx) {
@@ -226,26 +228,31 @@ function cancelAnswerRender(ctx) {
   }
 }
 
-function renderAnswer(ctx) {
+function renderAnswer(ctx, final = false) {
   const answer = ctx.current?.querySelector(".answer");
   if (!answer) {
     return;
   }
-  // 内容没变就不必重复解析整段 Markdown。
-  if (ctx.renderedAnswerText === ctx.currentText) {
+  // 内容与渲染模式都没变就不必重复解析整段 Markdown。
+  if (
+    ctx.renderedAnswerText === ctx.currentText &&
+    ctx.renderedAnswerFinal === final
+  ) {
     return;
   }
   ctx.renderedAnswerText = ctx.currentText;
-  answer.innerHTML = renderMarkdown(ctx.currentText);
+  ctx.renderedAnswerFinal = final;
+  answer.innerHTML = renderMarkdown(ctx.currentText, { streaming: !final });
 }
 
 function scheduleReasoningRender(ctx) {
   if (ctx.reasoningTimer) {
     return;
   }
+  const interval = renderIntervalFor(ctx.reasoningText.length);
   const wait = Math.max(
     0,
-    RENDER_INTERVAL_MS - (performance.now() - ctx.lastReasoningRender),
+    interval - (performance.now() - ctx.lastReasoningRender),
   );
   ctx.reasoningTimer = window.setTimeout(() => {
     ctx.reasoningTimer = 0;
@@ -260,7 +267,7 @@ function flushReasoningRender(ctx) {
     ctx.reasoningTimer = 0;
   }
   ctx.lastReasoningRender = performance.now();
-  renderReasoning(ctx);
+  renderReasoning(ctx, true);
 }
 
 function cancelReasoningRender(ctx) {
@@ -270,16 +277,20 @@ function cancelReasoningRender(ctx) {
   }
 }
 
-function renderReasoning(ctx) {
+function renderReasoning(ctx, final = false) {
   const body = ctx.current?.querySelector(".reasoning-body");
   if (!body) {
     return;
   }
-  if (ctx.renderedReasoningText === ctx.reasoningText) {
+  if (
+    ctx.renderedReasoningText === ctx.reasoningText &&
+    ctx.renderedReasoningFinal === final
+  ) {
     return;
   }
   ctx.renderedReasoningText = ctx.reasoningText;
-  body.innerHTML = renderMarkdown(ctx.reasoningText);
+  ctx.renderedReasoningFinal = final;
+  body.innerHTML = renderMarkdown(ctx.reasoningText, { streaming: !final });
 }
 
 export function appendStoppedNote(ctx) {

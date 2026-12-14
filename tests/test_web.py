@@ -127,9 +127,12 @@ def make_client(tmp_path: Path):
     db_path = tmp_path / "sessions.db"
 
     def factory(model=None):
+        test_model = model or EchoModel()
         manager = SessionManager(
             store=SqliteHistoryStore(db_path),
-            factory=_factory(model or EchoModel()),
+            factory=_factory(test_model),
+            # 标题生成与会话解耦：这里注入同一个假模型作为“应用级标题模型”。
+            title_model=test_model,
         )
         client = TestClient(
             create_app(
@@ -604,7 +607,10 @@ def test_generate_title_without_user_message_fails(make_client) -> None:
     assert response.status_code == 400
 
 
-def test_stream_emits_title_event(make_client) -> None:
+def test_stream_emits_title_after_done_via_background(make_client) -> None:
+    """流在 done 就结束（不再有 title 事件），标题后台生成后可通过查询取回。"""
+    import time
+
     client = make_client(StreamingNamingModel("流式标题"))
     session_id = _new_session(client)
 
@@ -613,9 +619,18 @@ def test_stream_emits_title_event(make_client) -> None:
     )
 
     events = _parse_sse(response.text)
-    assert [e["type"] for e in events] == ["text", "text", "done", "title"]
-    assert events[-1]["title"] == "流式标题"
-    assert client.get(f"/sessions/{session_id}").json()["title"] == "流式标题"
+    # done 之后流即关闭，没有 title 事件；done 带 title_pending 提示前端轮询。
+    assert [e["type"] for e in events] == ["text", "text", "done"]
+    assert events[-1]["title_pending"] is True
+
+    # 标题由后台线程生成并落盘：轮询等待其出现。
+    title = None
+    for _ in range(200):
+        title = client.get(f"/sessions/{session_id}").json()["title"]
+        if title:
+            break
+        time.sleep(0.02)
+    assert title == "流式标题"
 
 
 def test_stream_done_event_does_not_carry_title(make_client) -> None:
@@ -629,6 +644,8 @@ def test_stream_done_event_does_not_carry_title(make_client) -> None:
     events = _parse_sse(response.text)
     done = next(e for e in events if e["type"] == "done")
     assert "title" not in done
+    # done 只携带“是否需要生成标题”的提示，不携带标题本身。
+    assert done.get("title_pending") is True
 
 
 def test_title_generation_failure_does_not_break_turn(make_client) -> None:
@@ -989,3 +1006,86 @@ def test_stream_disconnect_releases_session_lock(tmp_path: Path) -> None:
             break
         time.sleep(0.01)
     assert session.lock.locked() is False
+
+
+def test_read_endpoints_not_blocked_by_generation_lock(make_client) -> None:
+    """生成期间（会话锁被占）读取历史/用量/设置应立即返回，而不是等到整轮结束。"""
+    import threading
+    import time
+
+    client = make_client()
+    session_id = _new_session(client)
+    client.post(f"/sessions/{session_id}/messages", json={"message": "hi"})
+
+    manager = client.app.state.sessions
+    session = manager.get(session_id)
+
+    held = threading.Event()
+    release = threading.Event()
+
+    def holder() -> None:
+        with session.lock:
+            held.set()
+            release.wait(timeout=5)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    assert held.wait(2)
+    try:
+        start = time.monotonic()
+        history = client.get(f"/sessions/{session_id}/messages")
+        context = client.get(f"/sessions/{session_id}/context")
+        settings = client.get(f"/sessions/{session_id}/settings")
+        elapsed = time.monotonic() - start
+    finally:
+        release.set()
+        thread.join()
+
+    assert history.status_code == 200
+    assert context.status_code == 200
+    assert settings.status_code == 200
+    assert elapsed < 1.0  # 远小于 holder 线程持锁的时间，证明没有被阻塞
+
+
+class _IsolatedTitleModel:
+    """记录被调用次数，用于验证标题走的是独立模型而非 Agent 的模型。"""
+
+    def __init__(self, title: str) -> None:
+        self.title = title
+        self.calls = 0
+
+    def __call__(self, messages):
+        self.calls += 1
+        return AssistantMessage(content=self.title)
+
+
+def test_ensure_title_isolated_uses_separate_model() -> None:
+    """标题生成只消费首条用户消息 + 独立的标题模型，不依赖 Agent 的模型/历史。"""
+    isolated = _IsolatedTitleModel("隔离标题")
+
+    def factory(**kwargs):
+        return Agent(
+            model=EchoModel(),
+            tools=ToolRegistry(),
+            config=AgentConfig(system_prompt="t", context_window=1000),
+            history=kwargs.get("history"),
+        )
+
+    manager = SessionManager(
+        store=InMemoryHistoryStore(), factory=factory, title_model=isolated
+    )
+    session = manager.get("s1")
+    session.agent.run("你好")
+
+    # 只传 session_id + 首条用户消息（不需要 agent / provider / model）。
+    title = manager.ensure_title_isolated("s1", session.agent.first_user_text())
+
+    assert title == "隔离标题"
+    assert isolated.calls == 1
+    assert manager.get_title("s1") == "隔离标题"
+    # 已有标题时不再重复生成。
+    assert (
+        manager.ensure_title_isolated("s1", session.agent.first_user_text())
+        == "隔离标题"
+    )
+    assert isolated.calls == 1

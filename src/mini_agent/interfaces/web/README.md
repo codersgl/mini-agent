@@ -91,9 +91,11 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `reasoning` | `text` | 增量思考过程（provider 支持时） |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
-| `done` | `message`、`usage` | 本轮结束，`usage` 为上下文用量（优先真实 token 数） |
-| `title` | `title` | 回合结束后生成的会话标题（仅在有新标题时出现） |
+| `done` | `message`、`usage`、`title_pending` | 本轮结束，`usage` 为上下文用量（优先真实 token 数）；`title_pending` 为真表示首回合结束后会**在后台生成标题**，客户端可稍后轮询 `GET /sessions/{id}` 取回 |
 | `error` | `detail` | 开始推送后出错 |
+
+> 标题不再作为 SSE 事件下发：`done` 之后流**立即关闭**，标题由后台线程生成并写入
+> 会话标题列，客户端按 `title_pending` 决定是否轮询（见下文「会话模型」）。
 
 `reasoning` 事件仅在 provider 返回 `reasoning_content`（如 DeepSeek）时出现；
 它只用于前端展示，不写入 `AssistantMessage.content`。但带工具调用时，适配器会
@@ -102,18 +104,26 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 ## 会话模型
 
 - 每个 `session_id` 惰性创建一个 `Agent`，首次访问时从 `HistoryStore` 恢复历史。
-- 同一会话的请求用 `threading.Lock` 串行化，避免历史交错；会话表缓存在进程内，
-  因此保持 **单 worker**（`uvicorn` 默认值）。
+- 同一会话的**写**请求（生成、`compact`、`reset`、改设置、删标题等）用
+  `threading.Lock` 串行化，避免历史交错；**读**接口（`GET /messages`、`/context`、
+  `/settings`）不加该锁，而是基于 `agent.history` 的列表快照读取，因此生成进行中
+  也能立即返回，不会被整整一轮生成阻塞。会话表缓存在进程内，因此保持 **单 worker**
+  （`uvicorn` 默认值）。
 - 每个成功回合后 `manager.save()` 覆盖写入 `SqliteHistoryStore`（默认
-  `sessions.db`）。
-- 会话自动命名：首个回合结束时，若尚无标题，用同一模型根据首条用户消息生成
-  一个简短标题（`Agent.suggest_title`，生成时临时关闭工具，且对超长首消息截断
-  后再命名）并落盘；标题存在于 `session_history.title` 列，独立于消息，覆盖写
-  历史不会清掉。标题通过 `ChatResponse.title` 或流式的独立 `title` 事件返回，
-  也可通过 `PUT`/`POST /title` 手动设置或重新生成。生成失败不影响主流程。
-  > 说明：非流式 `POST /messages` 在返回前同步生成标题，会给**首个回合**额外增加
-  > 一次模型往返；流式端点把标题放在 `done` 之后，不拖慢回复。追求低延迟的
-  > 客户端建议使用流式端点。
+  `sessions.db`）。落盘在会话锁内完成。
+- 会话自动命名：首个回合结束时，若尚无标题，根据首条用户消息生成一个简短标题并
+  落盘；标题存在于 `session_history.title` 列，独立于消息，覆盖写历史不会清掉。
+  标题通过 `ChatResponse.title`（非流式）或 `GET /sessions/{id}` 读回，也可通过
+  `PUT`/`POST /title` 手动设置或重新生成。生成失败不影响主流程。
+  > 标题生成与会话解耦：核心是 `core.agent.generate_title(model, first_user_text,
+  > max_chars)`——只消费**首条用户消息**与一个模型，不读 Agent、不占会话锁。Web 层用
+  > 应用默认配置（`settings.model`）构造一个**独立、不带工具**的模型（不随某会话运行期
+  > 切换模型而变）。
+  > **流式端点**：`done` 之后流**立即关闭**（不再等待标题，输入区/后续消息不再为标题
+  > 停留）；若 `done.title_pending` 为真，则由后台线程在**锁外**生成标题并写入
+  > `session.title`，前端据此有界轮询 `GET /sessions/{id}` 取回（拿到后更新顶栏与侧栏）。
+  > 非流式 `POST /messages` 仍在返回前用这条独立路径同步生成标题，会给**首个回合**额外
+  > 增加一次模型往返；追求低延迟的客户端建议使用流式端点。
 - `compact` 用同一模型生成较早轮次的摘要，把摘要存为 `summary` 消息并保留
   最近若干轮；前端 `/compact` 与“压缩”按钮共用该端点。
 - `settings` 的思考强度是运行时状态，Web 前端用 `localStorage` 记住选择，

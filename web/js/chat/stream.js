@@ -22,7 +22,7 @@ import {
   queueMessage,
   refundQueueToSession,
 } from "../ui/queue.js";
-import { followScroll, isNearBottom, scrollToBottom } from "../ui/scroll.js";
+import { followScroll, scrollToBottom } from "../ui/scroll.js";
 import { closeSlashMenu } from "../ui/slash.js";
 import {
   announce,
@@ -47,8 +47,8 @@ import {
 } from "./messages.js";
 import { handleSlashCommand } from "./commands.js";
 import {
-  applyTitle,
   createNewSession,
+  pollSessionTitleAfterTurn,
   scheduleRefreshSessionList,
 } from "./session.js";
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
@@ -349,7 +349,6 @@ function handleEvent(event, ctx) {
       break;
 
     case "tool_call": {
-      const stick = isNearBottom();
       stopThinking(ctx);
       finalizeReasoning(ctx);
       // 置空前补上节流里还没渲染的增量，否则工具调用前的最后几个字会丢。
@@ -371,13 +370,12 @@ function handleEvent(event, ctx) {
       ctx.toolCards.push(card);
       ctx.toolCardsById.set(event.id, card);
       if (state.sessionId === ctx.sessionId) {
-        followScroll(stick);
+        followScroll();
       }
       break;
     }
 
     case "tool_result": {
-      const stick = isNearBottom();
       finalizeReasoning(ctx);
       if (ctx.current) {
         flushAnswerRender(ctx);
@@ -406,7 +404,7 @@ function handleEvent(event, ctx) {
       ctx.reasoningText = "";
       beginAssistant(ctx);
       if (state.sessionId === ctx.sessionId) {
-        followScroll(stick);
+        followScroll();
       }
       break;
     }
@@ -447,18 +445,12 @@ function handleEvent(event, ctx) {
       }
       ctx.current = null;
       ctx.reasoningText = "";
-      break;
-    }
-
-    case "title":
-      // 首个回合结束后由服务端生成会话标题：仅当仍在该会话时更新顶栏。
-      if (event.title) {
-        if (state.sessionId === ctx.sessionId) {
-          applyTitle(event.title);
-        }
-        scheduleRefreshSessionList();
+      // 标题已后台化：done 之后按需轮询取回（仅首个回合 title_pending 为真）。
+      if (event.title_pending) {
+        pollSessionTitleAfterTurn(ctx.sessionId);
       }
       break;
+    }
 
     case "error":
       stopThinking(ctx);
