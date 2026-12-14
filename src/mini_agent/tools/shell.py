@@ -21,6 +21,37 @@ DEFAULT_TIMEOUT = 120.0
 MAX_OUTPUT = 30_000
 
 
+def check_pre_bash(command: str, cwd: Path | str) -> None:
+    """跑 pre_bash 钩子；被拒绝时抛 ``PermissionError``。
+
+    与 ``BashTool`` 共用，保证后台任务等其它执行入口也走同一套钩子策略。
+    """
+    ok, reason = run_event(
+        "pre_bash",
+        {"event": "pre_bash", "command": command, "cwd": str(cwd)},
+    )
+    if not ok:
+        raise PermissionError(f"命令被 pre_bash 钩子拒绝：{reason}")
+
+
+def notify_post_bash(command: str, cwd: Path | str, exit_code: int) -> None:
+    """跑 post_bash 钩子（观察性质，不影响结果）。"""
+    run_event(
+        "post_bash",
+        {
+            "event": "post_bash",
+            "command": command,
+            "cwd": str(cwd),
+            "exit_code": exit_code,
+        },
+    )
+
+
+def build_shell_env(env_policy: dict[str, Any] | None) -> dict[str, str] | None:
+    """按 ``shell_environment_policy`` 生成子进程环境；未配置返回 None（原样继承）。"""
+    return filter_env(os.environ, env_policy) if env_policy else None
+
+
 @dataclass(kw_only=True)
 class BashTool(Tool):
     cancellable: ClassVar[bool] = True
@@ -66,14 +97,9 @@ class BashTool(Tool):
             raise ValueError("timeout 必须大于 0")
 
         # pre_bash 钩子：用户级配置的策略检查，非零退出即拒绝该命令。
-        ok, reason = run_event(
-            "pre_bash",
-            {"event": "pre_bash", "command": command, "cwd": str(self.root)},
-        )
-        if not ok:
-            raise PermissionError(f"命令被 pre_bash 钩子拒绝：{reason}")
+        check_pre_bash(command, self.root)
 
-        env = filter_env(os.environ, self.env_policy) if self.env_policy else None
+        env = build_shell_env(self.env_policy)
 
         # 用 Popen 而非 subprocess.run：用户中断时可从其它线程杀掉整个进程组，
         # 立刻解除 communicate() 的阻塞，而不是干等命令跑完。
@@ -90,13 +116,15 @@ class BashTool(Tool):
             start_new_session=(os.name == "posix"),
         )
         unregister = (
-            cancel.register(lambda: _terminate(proc)) if cancel is not None else None
+            cancel.register(lambda: terminate_process(proc))
+            if cancel is not None
+            else None
         )
         try:
             try:
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired as exc:
-                _terminate(proc)
+                terminate_process(proc)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.communicate(timeout=5)
                 raise TimeoutError(f"命令超时（>{timeout:g}s）: {command}") from exc
@@ -114,15 +142,7 @@ class BashTool(Tool):
             stderr=stderr,
         )
         # post_bash 钩子：观察性质（审计/通知），不影响结果。
-        run_event(
-            "post_bash",
-            {
-                "event": "post_bash",
-                "command": command,
-                "cwd": str(self.root),
-                "exit_code": completed.returncode,
-            },
-        )
+        notify_post_bash(command, self.root, completed.returncode)
         return self._format(command, completed)
 
     def _format(self, command: str, completed: subprocess.CompletedProcess[str]) -> str:
@@ -140,7 +160,7 @@ class BashTool(Tool):
         return f"{body}\n\n[exit code: {completed.returncode}]"
 
 
-def _terminate(proc: subprocess.Popen[str]) -> None:
+def terminate_process(proc: subprocess.Popen[str]) -> None:
     """尽力杀掉子进程及其整个进程组（用于超时或用户中断）。"""
     if proc.poll() is not None:
         return

@@ -20,7 +20,7 @@
   `background_bash` 提交（立即返回 task_id，不阻塞；完成时以系统通知起新回合自动续跑）；
   可同时提交多个、谁先完成谁先回。本地 worker 进程 + SQLite 租约队列
   （`mini-agent-worker`）；需"等结果再继续"时可用挂起型变体 `background_bash_wait`。
-  详见 `docs/design-background-tasks.md`。
+  详见下文「后台任务」。
 - 支持按**工作区**管理会话：每个工作区对应一个项目目录，其下的会话共享该目录作为
   文件/Shell 工具的根目录；侧栏按工作区分组展示，新建对话落在当前工作区。新建工作区
   时内置**目录浏览器**可视化选择目录（无需手动输入绝对路径），也可直接输入路径跳转。
@@ -137,11 +137,32 @@ CLI 用 `--trust-here` 信任当前目录；`mini-agent-web` 可用 `--trust-wor
 | `glob` | 按 glob 查找文件，支持 `**` |
 | `grep` | 按正则搜索文件内容，支持 `include` 过滤 |
 | `bash` | 执行 shell 命令，返回输出与退出码 |
+| `background_bash` | 提交长耗时 shell 任务，立即返回 task_id；完成后以系统通知起新回合自动续跑 |
+| `background_bash_wait` | 挂起型变体：提交后挂起本回合，完成后用同一 tool_call_id 的 ToolResponse 续跑 |
 | `web_search` | 联网搜索网页（DeepSeek Search API），返回标题 / URL / 摘要，支持 `site:`、`lang:`、`after:` 等检索语法（需配置 DeepSeek key） |
 | `fetch_url` | 抓取单个网页并以 Markdown 返回正文（DeepSeek Fetch API，需配置 DeepSeek key） |
 
 文件类工具以进程当前目录为工作目录，并拒绝访问该目录之外的路径；`bash` 同样
 在该目录执行，但拥有与 Agent 进程相同的权限，请谨慎使用。
+
+## 后台任务
+
+`background_bash` 采用**提交即回执 + 完成通知**：调用后立即返回 task_id，本回合照常
+结束；任务到终态后，Web 进程把一条 `NotificationMessage`（`[系统通知]`）追加进历史
+并以 `Agent.notify()` 起一个新回合，模型看到结果后继续。可一次提交多个，谁先完成
+谁先回。`background_bash_wait` 保留挂起型语义：本回合挂起，完成后用同一
+`tool_call_id` 的 `ToolResponse` 走 `Agent.resume()` 续跑。
+
+- 任务状态存于会话库（默认 `~/.mini-agent/sessions.db`）的 `background_tasks` /
+  `task_continuations` 表；状态机 `queued → running → succeeded | failed | cancelled`，
+  续跑项 `pending → resumed → continued`（`kind` 为 `notify` 或 `resume`）。
+- 由独立进程 `mini-agent-worker`（`interfaces/worker.py` 的 `BackgroundTaskWorker`）
+  从 SQLite 租约队列领取并执行：`worker_id` + `lease_until` 心跳续租（30s），租约
+  过期且未超过重试上限的重新入队，超限判 `failed`；web 进程负责启动对账与续跑。
+  工作目录等于会话所属工作区 root，权限、`pre_bash` / `post_bash` 钩子与
+  `shell_environment_policy` 与 `bash` 一致。
+- 全量输出写到 `~/.mini-agent/tasks/<task_id>.log`，注入上下文的只是截断的
+  `output_preview`（并提示可用 `read_file` 看完整输出）；任务自带 `timeout`，超时判 `failed`。
 
 ## 接口
 
@@ -152,6 +173,8 @@ CLI 用 `--trust-here` 信任当前目录；`mini-agent-web` 可用 `--trust-wor
   `Authorization: Bearer`；会话库默认存于 `~/.mini-agent/sessions.db`（目录 0700、
   文件 0600，`--db` 可覆盖）。页面上可切换思考强度与外观主题、通过「设置」面板
   调整偏好、查看上下文用量并一键压缩。
+- **Worker**：`mini-agent-worker`，后台任务执行进程；与 `mini-agent-web` 共用同一个
+  `sessions.db`（默认 `~/.mini-agent/sessions.db`，`--db` 可覆盖）。
 
 详细协议与会话约束见
 [`src/mini_agent/interfaces/web/README.md`](src/mini_agent/interfaces/web/README.md)。

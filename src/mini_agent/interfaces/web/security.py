@@ -49,8 +49,8 @@ class SecurityConfig:
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     # 受 token 保护的路径前缀；静态资源放行，以便页面先加载、再用 URL 里的 token 自举。
     protected_prefix: str = "/sessions"
-    # 额外需要鉴权的路径前缀（如工作区目录浏览 ``/fs``），与 protected_prefix 合并生效。
-    extra_protected_prefixes: tuple[str, ...] = ("/fs",)
+    # 额外需要鉴权的路径前缀：工作区目录浏览 ``/fs`` 与后台任务接口 ``/tasks``。
+    extra_protected_prefixes: tuple[str, ...] = ("/fs", "/tasks")
     require_token: bool = True
     require_json: bool = True
     max_body: int = DEFAULT_MAX_BODY

@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from ..tools import ToolRegistry
-from ..tools.background import ack_text
 from .cancel import Cancelled, CancelToken
 from .config import AgentConfig, normalize_reasoning_effort
 from .errors import MiniAgentError
@@ -432,9 +431,13 @@ class Agent:
                         tool_name=request.tool_name,
                         params=request.params,
                     )
-                    result = ToolResponse(
-                        content=ack_text(task_id), tool_call_id=request.id
+                    task_tool = self.tools.get(request.tool_name)
+                    ack = (
+                        task_tool.submitted_ack(task_id)
+                        if task_tool is not None
+                        else f"已提交后台任务 {task_id}。"
                     )
+                    result = ToolResponse(content=ack, tool_call_id=request.id)
                     self._history.append(result)
                     answered = index + 1
                     yield ToolCallFinished(id=request.id, content=result.content)
@@ -506,9 +509,7 @@ class Agent:
             remaining = self._unanswered_tool_requests()
             if not remaining:
                 break
-            suspended = yield from self._handle_tool_requests(
-                remaining, cancel=cancel
-            )
+            suspended = yield from self._handle_tool_requests(remaining, cancel=cancel)
             if suspended:
                 return
         yield from self._event_loop(streaming=streaming, cancel=cancel)

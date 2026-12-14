@@ -8,7 +8,8 @@ FastAPI 适配层：HTTP / SSE → `SessionManager` → `Agent`。默认只监�
 | --- | --- |
 | `app.py` | `create_app()`：路由、SSE、静态前端挂载 |
 | `sessions.py` | `SessionManager`：`session_id` → `Agent` + 锁 |
-| `__main__.py` | `mini-agent-web` 启动入口 |
+| `tasks.py` | 后台任务：`SessionTaskPort`（调度端口）、`continuation_content`、`start_continuation_loop`（续跑轮询线程） |
+| `__main__.py` | `mini-agent-web` 启动入口（含续跑线程的启动） |
 
 ## 启动
 
@@ -41,6 +42,14 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `POST /sessions/{id}/compact` | 压缩上下文，返回前后用量与最新消息 |
 | `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
 | `DELETE /sessions/{id}` | 删除会话（历史与标题一并清除），返回 204；会话不存在返回 404 |
+| `GET /sessions/{id}/tasks` | 列出该会话的后台任务（不含 `cwd` 等内部字段） |
+| `GET /sessions/{id}/status` | `{"pending_continuation": bool}`：该会话是否有等待/续跑中的后台任务回合（前端轮询用） |
+| `GET /tasks/{task_id}` | 读取单条后台任务，不存在 404 |
+| `POST /tasks/{task_id}/cancel` | 取消 queued/running 任务，不存在或已终态 404 |
+| `POST /sessions/{id}/tasks/continue` | 立即处理该会话已就绪的续跑项（正常由后台轮询线程自动做） |
+| `GET /fs/directories` | 列出目录下的子目录，供「新建工作区」可视化选择（`path` 可选） |
+
+> `/tasks/*` 与 `/fs/*` 与 `/sessions/*` 一样受 token + 同源校验保护。
 
 ## 工作区（会话分组 + 工具根目录）
 
@@ -91,6 +100,8 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `reasoning` | `text` | 增量思考过程（provider 支持时） |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
+| `task_submitted` | `task_id`、`tool_call_id`、`tool_name`、`params` | 已提交后台任务，立即回执；前端开始轮询 `/sessions/{id}/status` |
+| `task_suspended` | `task_id`、`tool_call_id`、`tool_name`、`params` | 挂起型工具调用：本回合挂起，完成后自动续跑 |
 | `done` | `message`、`usage`、`title_pending` | 本轮结束，`usage` 为上下文用量（优先真实 token 数）；`title_pending` 为真表示首回合结束后会**在后台生成标题**，客户端可稍后轮询 `GET /sessions/{id}` 取回 |
 | `error` | `detail` | 开始推送后出错 |
 
@@ -139,6 +150,29 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
   生成标题与删除，删除的是当前会话时自动新建空会话。
 - 端点是同步函数，由 Starlette 放入线程池执行，不会阻塞事件循环。
 - 请求体只接受消息文本与（可选的）base64 图片；API key 只从服务端环境变量或配置读取。
+
+## 后台任务（提交即回执 + 完成通知）
+
+- `background_bash` 调用由 `SessionTaskPort.schedule` 落库（`background_tasks` +
+  `task_continuations`），立即回一条 `ToolResponse` 回执并下发 `task_submitted` 事件；
+  原回合照常结束，会话可继续发消息、可同时提交多条。
+- 任务由独立进程 `mini-agent-worker` 从 SQLite 租约队列领取执行（`worker_id` +
+  `lease_until` 30s 心跳；租约过期重跑，超上限判 failed）。任务状态：
+  `queued|running|succeeded|failed|cancelled`；续跑项 `pending|resumed|continued`，
+  `kind` 为 `notify`（默认）或 `resume`。
+- `mini-agent-web` 启动时 `start_continuation_loop` 起守护线程，轮询
+  `SessionManager.process_task_continuations()`：对 `list_ready_continuations()` 的
+  条目 `claim_task_continuation`（CAS pending→resumed）→ 拿 `session.lock` →
+  `kind=notify` 追加 `NotificationMessage` 并 `Agent.notify(text)` 起新回合（不追加
+  user 消息）；`kind=resume` 用同一 `tool_call_id` 的 `ToolResponse` 调 `Agent.resume`
+  → `save` → 置 `continued`。启动时 `reset_resumed_continuations()` 做对账。
+- `background_bash_wait` 为挂起型变体：`task_suspended` 事件后本回合结束；前端
+  `pollTaskContinuation` 轮询 `GET /sessions/{id}/status` 的 `pending_continuation`，
+  变为 false 后 `openSession` 重载。`task_submitted` 同样触发该轮询。
+- 全量输出落 `~/.mini-agent/tasks/<task_id>.log`，`output_preview` 截断后进上下文。
+  工作目录=会话工作区 root，权限、钩子、`shell_environment_policy` 与 `bash` 一致。
+- 非流式 `POST /messages` 响应含 `suspended` / `task_id`；SSE 增 `task_submitted` /
+  `task_suspended` 事件（字段见 `core/README.md`）。
 
 ## 前端
 

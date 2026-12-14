@@ -89,10 +89,19 @@ def test_background_bash_returns_ack_then_notification_turn() -> None:
     assert ack.tool_call_id == "call_1" and "task-1" in ack.content
 
     # 任务完成后：以 NotificationMessage 起新回合（没有额外的 user 消息）。
-    follow = list(agent.notify(continuation_content({
-        "task_id": "task-1", "task_status": "succeeded", "exit_code": 0,
-        "output_preview": "hi", "output_path": "/tmp/task-1.log",
-    })))
+    follow = list(
+        agent.notify(
+            continuation_content(
+                {
+                    "task_id": "task-1",
+                    "task_status": "succeeded",
+                    "exit_code": 0,
+                    "output_preview": "hi",
+                    "output_path": "/tmp/task-1.log",
+                }
+            )
+        )
+    )
     assert any(isinstance(e, RunFinished) for e in follow)
     notes = [m for m in agent.history if isinstance(m, NotificationMessage)]
     assert len(notes) == 1 and "task-1" in notes[0].content
@@ -124,8 +133,7 @@ def test_background_bash_wait_still_suspends() -> None:
     follow = list(agent.resume("call_1", "等待型结果"))
     assert any(isinstance(e, RunFinished) for e in follow)
     assert any(
-        isinstance(m, ToolResponse) and m.content == "等待型结果"
-        for m in agent.history
+        isinstance(m, ToolResponse) and m.content == "等待型结果" for m in agent.history
     )
 
 
@@ -318,3 +326,79 @@ def test_web_background_task_notify_end_to_end(tmp_path: Path) -> None:
     assert any(isinstance(m, NotificationMessage) for m in history)
     assert history[-1].content == "web 通知后继续"
     assert client.get("/sessions/s1/status").json()["pending_continuation"] is False
+
+
+def test_worker_runs_pre_bash_hook(tmp_path: Path, monkeypatch) -> None:
+    """worker 必须与 BashTool 一样先跑 pre_bash 钩子，被拒时不得执行命令。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.toml").write_text(
+        '[hooks]\npre_bash = ["exit 3"]\n', encoding="utf-8"
+    )
+    monkeypatch.setenv("MINI_AGENT_HOME", str(home))
+
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.create_background_task(
+        task_id="t1",
+        session_id="s1",
+        tool_call_id="c1",
+        command="echo should-not-run",
+        cwd=str(tmp_path),
+        timeout=30,
+    )
+    worker = BackgroundTaskWorker(
+        store, tasks_dir=tmp_path / "tasks", lease_seconds=30, poll_interval=0.01
+    )
+    assert worker.run_once() is True
+    task = store.get_background_task("t1")
+    assert task is not None and task["status"] == "failed"
+    assert "pre_bash" in (task["output_preview"] or "")
+    assert "should-not-run" not in (task["output_preview"] or "")
+
+
+def test_worker_applies_shell_environment_policy(tmp_path: Path, monkeypatch) -> None:
+    """worker 的子进程环境同样走 shell_environment_policy 过滤。"""
+    monkeypatch.setenv("MY_API_TOKEN", "leak-me")
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.create_background_task(
+        task_id="t1",
+        session_id="s1",
+        tool_call_id="c1",
+        command='printf %s "$MY_API_TOKEN"',
+        cwd=str(tmp_path),
+        timeout=30,
+    )
+    worker = BackgroundTaskWorker(
+        store,
+        tasks_dir=tmp_path / "tasks",
+        lease_seconds=30,
+        poll_interval=0.01,
+        env_policy={"inherit": "all", "ignore_default_excludes": False},
+    )
+    assert worker.run_once() is True
+    task = store.get_background_task("t1")
+    assert task is not None and task["status"] == "succeeded"
+    assert "leak-me" not in (task["output_preview"] or "")
+
+
+def test_web_task_endpoints_require_token(tmp_path: Path) -> None:
+    TestClient = pytest.importorskip("fastapi.testclient").TestClient
+
+    from mini_agent.interfaces.web import SecurityConfig, create_app
+
+    store = SqliteHistoryStore(tmp_path / "sessions.db")
+    store.save("s1", [])
+
+    def factory(**kwargs):
+        raise AssertionError("不应构造 Agent")
+
+    manager = SessionManager(store=store, factory=factory)
+    client = TestClient(
+        create_app(manager, static_dir=None, security=SecurityConfig(token="t"))
+    )
+    # 未带 token：任务端点与 /sessions 一样必须 401，而不是进入 handler（404）。
+    assert client.get("/tasks/nope").status_code == 401
+    assert client.post("/tasks/nope/cancel").status_code == 401
+
+    client.headers["Authorization"] = "Bearer t"
+    assert client.get("/tasks/nope").status_code == 404

@@ -6,30 +6,24 @@ import argparse
 import contextlib
 import logging
 import os
-import signal
 import subprocess
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-from ..core.config import home_dir
+from ..core.config import home_dir, load_settings
+from ..core.errors import ConfigError
 from ..storage import SqliteHistoryStore
 from ..tools.background import DEFAULT_TIMEOUT
+from ..tools.shell import (
+    build_shell_env,
+    check_pre_bash,
+    notify_post_bash,
+    terminate_process,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _terminate(proc: subprocess.Popen[str]) -> None:
-    """尽力杀掉子进程及其整个进程组（用于超时或取消）。"""
-    if proc.poll() is not None:
-        return
-    if os.name == "posix":
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            return
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        proc.kill()
 
 
 class BackgroundTaskWorker:
@@ -45,6 +39,7 @@ class BackgroundTaskWorker:
         tasks_dir: Path | None = None,
         max_output_chars: int = 30_000,
         max_attempts: int = 3,
+        env_policy: dict[str, Any] | None = None,
     ) -> None:
         self.store = store
         self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
@@ -54,6 +49,8 @@ class BackgroundTaskWorker:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         self.max_output_chars = max_output_chars
         self.max_attempts = max_attempts
+        # 与 BashTool 相同的 shell_environment_policy；None 表示原样继承环境。
+        self.env_policy = env_policy
 
     def reconcile(self) -> list[str]:
         """启动对账：把租约过期的 running 任务重新入队（或判 failed）。"""
@@ -86,18 +83,29 @@ class BackgroundTaskWorker:
         timeout = task.get("timeout") or DEFAULT_TIMEOUT
         output_path = self.tasks_dir / f"{task_id}.log"
         deadline = time.monotonic() + float(timeout)
+        cwd = task.get("cwd") or str(Path.cwd())
         timed_out = False
         cancelled = False
+
+        # 与 BashTool 共用同一套 pre_bash 钩子（非零退出即拒绝）。
+        try:
+            check_pre_bash(command, cwd)
+        except PermissionError as exc:
+            self.store.finish_background_task(
+                task_id, status="failed", output_preview=str(exc)
+            )
+            return
 
         try:
             with open(output_path, "w", encoding="utf-8", errors="replace") as out:
                 proc = subprocess.Popen(
                     command,
                     shell=True,
-                    cwd=task.get("cwd") or None,
+                    cwd=cwd,
                     stdout=out,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    env=build_shell_env(self.env_policy),
                     start_new_session=(os.name == "posix"),
                 )
                 last_beat = time.monotonic()
@@ -105,12 +113,12 @@ class BackgroundTaskWorker:
                     now = time.monotonic()
                     if now > deadline:
                         timed_out = True
-                        _terminate(proc)
+                        terminate_process(proc)
                         break
                     current = self.store.get_background_task(task_id)
                     if current is not None and current.get("status") == "cancelled":
                         cancelled = True
-                        _terminate(proc)
+                        terminate_process(proc)
                         break
                     if now - last_beat >= max(1.0, self.lease_seconds / 3):
                         self.store.renew_background_task_lease(
@@ -144,6 +152,8 @@ class BackgroundTaskWorker:
             )
             return
         exit_code = proc.returncode
+        # 与 BashTool 共用的 post_bash 钩子（观察性质，不影响结果）。
+        notify_post_bash(command, cwd, exit_code)
         self.store.finish_background_task(
             task_id,
             status="succeeded" if exit_code == 0 else "failed",
@@ -174,11 +184,17 @@ def main(argv: list[str] | None = None) -> int:
 
     db_path = args.db or (home_dir() / "sessions.db")
     store = SqliteHistoryStore(db_path)
+    # 与 web 侧 BashTool 用同一份 shell_environment_policy；没有配置时原样继承。
+    try:
+        env_policy = load_settings().shell_env_policy
+    except ConfigError:
+        env_policy = None
     worker = BackgroundTaskWorker(
         store,
         lease_seconds=args.lease_seconds,
         poll_interval=args.poll_interval,
         tasks_dir=args.task_dir,
+        env_policy=env_policy,
     )
     if args.once:
         worker.reconcile()

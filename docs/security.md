@@ -25,6 +25,7 @@ mini-agent 是一个**本地工具，以你的身份、你的权限行动**。�
 | 5 | `AGENTS.md` 仅在受信任目录加载 | `core/trust.py` + `load_agents_prompt(trusted=...)`；`--trust-here` | ✅ 已具备 |
 | 6 | 环境变量脱敏（`shell_environment_policy`） | `tools/shellenv.py` + `BashTool`；`Settings.shell_env_policy` | ✅ 已具备 |
 | 7 | 命令前钩子（`pre_bash`）可否决 | `tools/hooks.py`；用户级 `~/.mini-agent/config.toml` 的 `[hooks]` | ✅ 已具备 |
+| 7b | 后台任务与 `bash` 同权限同钩子 | `interfaces/worker.py` 复用 `tools/shell.py` 的 `pre_bash` / `post_bash` 与 `shell_environment_policy` | ✅ 已具备 |
 | 8 | 本地数据权限（目录 0700 / 文件 0600） | `mini-agent-web` 默认 `~/.mini-agent/sessions.db`，目录 0700 / 文件 0600（**会话仍明文**） | ✅ 已具备 |
 | 9 | 文件工具拒绝工作目录外路径 | `tools/paths.py:resolve_path` 已拦截 `..`／绝对路径／`~`／符号链接逃逸 | ✅ 已具备 |
 | 10 | 不可信代码用容器/VM 兜底 | 无容器说明 | ✅ 已补齐（见 `container.md`） |
@@ -65,7 +66,7 @@ mini-agent 是一个**本地工具，以你的身份、你的权限行动**。�
 > `Referrer-Policy: no-referrer`；请求体按 `Content-Length` 限制在 1 MB。
 > 前端从地址栏取 `?token=` 存入 `sessionStorage` 并抹掉地址栏参数，之后所有请求
 > （含 SSE 的 `fetch`）都带 `Authorization`。静态资源本身不含敏感数据，可无 token
-> 加载；一旦访问 `/sessions*` 则必须有 token。
+> 加载；一旦访问 `/sessions/*`、`/tasks/*` 或 `/fs/*` 则必须有 token。
 >
 > **边界**：token 只挡"未授权的人去驱动 Agent"，**挡不住被提示词注入诱导的模型本
 > 身**（见第 10 条）。仍应保持 `127.0.0.1`，不要随意 `--host 0.0.0.0`。
@@ -159,6 +160,15 @@ vendor，不联网。）若未来引入 MCP 或联网检索，应同样在本文
 
 > 若 provider 的安全分类器中止某次响应，则该响应不保留、不执行，也不换模型重试。
 > 这是对 provider 行为的约定，具体取决于所用 provider。
+
+## 12. 后台任务（background tasks）
+
+`background_bash` / `background_bash_wait` 与 `bash` 同权限、无沙箱：工作目录是会话
+所属工作区 root，并复用同一 `pre_bash` / `post_bash` 钩子（`tools/hooks.py`）与
+`shell_environment_policy`（`tools/shellenv.py`）。任务由独立进程 `mini-agent-worker`
+从同一 `sessions.db` 的 SQLite 租约队列领取并执行，全量输出写
+`~/.mini-agent/tasks/<task_id>.log`（`output_preview` 截断后进上下文，仍是不可信输入）。
+`/tasks/*` 端点（以及目录浏览 `/fs/*`）与 `/sessions/*` 一样受 token 鉴权。
 
 ---
 

@@ -31,6 +31,10 @@ class Tool:
     def __call__(self, params: dict[str, Any]) -> str:
         raise NotImplementedError
 
+    def submitted_ack(self, task_id: str) -> str:
+        """``schedules_task`` 工具提交成功后的回执文本（可覆写）。"""
+        return f"已提交后台任务 {task_id}。"
+
     def schema(self) -> dict[str, Any]:
         return {
             "type": "function",

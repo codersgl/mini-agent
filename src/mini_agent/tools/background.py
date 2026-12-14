@@ -11,14 +11,6 @@ from .base import Tool
 DEFAULT_TIMEOUT = 3600.0
 
 
-def ack_text(task_id: str) -> str:
-    """提交成功后回给模型的 ToolResponse 文本。"""
-    return (
-        f"已提交后台任务 {task_id}。任务完成后会收到一条系统通知；"
-        "在此之前可以继续做其它事情，也可以再提交更多后台任务。"
-    )
-
-
 @dataclass(kw_only=True)
 class BackgroundBashTool(Tool):
     """提交长命令后立即返回 task_id（不挂起回合）；完成时另起通知回合。"""
@@ -53,6 +45,13 @@ class BackgroundBashTool(Tool):
     def __call__(self, params: dict[str, Any]) -> str:
         raise RuntimeError(
             "background_bash 需由 Agent 的 task 调度端口处理（当前未启用）"
+        )
+
+    def submitted_ack(self, task_id: str) -> str:
+        """提交成功后回给模型的 ToolResponse 文本。"""
+        return (
+            f"已提交后台任务 {task_id}。任务完成后会收到一条系统通知；"
+            "在此之前可以继续做其它事情，也可以再提交更多后台任务。"
         )
 
 

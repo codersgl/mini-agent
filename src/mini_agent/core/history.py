@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from .messages import Context
 
@@ -93,6 +94,89 @@ class HistoryStore(Protocol):
 
     def set_session_workspace(self, session_id: str, workspace_id: str | None) -> None:
         """设置会话所属工作区（不影响已存历史）。"""
+        ...
+
+    # —— 后台任务（background_tasks / task_continuations）——
+    def create_background_task(
+        self,
+        *,
+        task_id: str,
+        session_id: str,
+        tool_call_id: str,
+        command: str,
+        cwd: str = "",
+        timeout: float | None = None,
+        kind: str = "notify",
+    ) -> None:
+        """登记一个 queued 任务及其 pending 续跑项（kind: notify | resume）。"""
+        ...
+
+    def get_background_task(self, task_id: str) -> dict[str, Any] | None:
+        """按 task_id 取任务；不存在时返回 None。"""
+        ...
+
+    def list_background_tasks(
+        self, session_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """列出某会话（或全部）的后台任务。"""
+        ...
+
+    def claim_background_task(
+        self, worker_id: str, lease_seconds: float = 30.0
+    ) -> dict[str, Any] | None:
+        """原子领取一条 queued 任务：置 running、attempt+1 并写租约。"""
+        ...
+
+    def renew_background_task_lease(
+        self, task_id: str, worker_id: str, lease_seconds: float = 30.0
+    ) -> bool:
+        """续租；只有任务仍由该 worker 运行时成功。"""
+        ...
+
+    def finish_background_task(
+        self,
+        task_id: str,
+        *,
+        status: str,
+        exit_code: int | None = None,
+        output_path: str | None = None,
+        output_preview: str | None = None,
+    ) -> bool:
+        """把任务写到终态（已 cancelled 的不可覆盖）。"""
+        ...
+
+    def cancel_background_task(self, task_id: str) -> bool:
+        """把 queued/running 任务标为 cancelled。"""
+        ...
+
+    def requeue_expired_background_tasks(self, max_attempts: int = 3) -> list[str]:
+        """租约过期的 running 任务：未超重试上限的重新入队，否则判 failed。"""
+        ...
+
+    def list_task_continuations(
+        self, *, session_id: str | None = None, state: str | None = None
+    ) -> list[dict[str, Any]]:
+        """列出续跑项（可按 session / state 过滤）。"""
+        ...
+
+    def list_ready_continuations(self) -> list[dict[str, Any]]:
+        """state=pending 且任务已到终态的续跑项（附带任务终态信息与 kind）。"""
+        ...
+
+    def claim_task_continuation(self, task_id: str) -> bool:
+        """CAS：把续跑项从 pending 抢到 resumed。"""
+        ...
+
+    def set_task_continuation_state(self, task_id: str, state: str) -> None:
+        """设置续跑项状态（resumed / continued / pending）。"""
+        ...
+
+    def reset_resumed_continuations(self) -> int:
+        """启动对账：把上次未跑完的 resumed 续跑项重置回 pending。"""
+        ...
+
+    def has_pending_continuation(self, session_id: str) -> bool:
+        """该会话是否有等待 / 正在续跑的后台任务回合。"""
         ...
 
 
@@ -197,6 +281,8 @@ class InMemoryHistoryStore:
             "timeout": timeout,
             "status": "queued",
             "attempt": 0,
+            "worker_id": None,
+            "lease_until": 0.0,
             "exit_code": None,
             "output_path": None,
             "output_preview": None,
@@ -225,8 +311,40 @@ class InMemoryHistoryStore:
                 task["status"] = "running"
                 task["attempt"] = int(task.get("attempt", 0)) + 1
                 task["worker_id"] = worker_id
+                task["lease_until"] = time.monotonic() + lease_seconds
                 return task
         return None
+
+    def renew_background_task_lease(
+        self, task_id: str, worker_id: str, lease_seconds: float = 30.0
+    ) -> bool:
+        task = self._tasks.get(task_id)
+        if (
+            task is None
+            or task["status"] != "running"
+            or task.get("worker_id") != worker_id
+        ):
+            return False
+        task["lease_until"] = time.monotonic() + lease_seconds
+        return True
+
+    def requeue_expired_background_tasks(self, max_attempts: int = 3) -> list[str]:
+        now = time.monotonic()
+        changed: list[str] = []
+        for task in self._tasks.values():
+            if task["status"] != "running" or task["lease_until"] >= now:
+                continue
+            if int(task.get("attempt", 0)) >= max_attempts:
+                task["status"] = "failed"
+                task["output_preview"] = (
+                    task.get("output_preview") or "租约过期判定失败"
+                )
+            else:
+                task["status"] = "queued"
+                task["worker_id"] = None
+                task["lease_until"] = 0.0
+            changed.append(task["task_id"])
+        return changed
 
     def finish_background_task(
         self,
@@ -255,19 +373,39 @@ class InMemoryHistoryStore:
         task["status"] = "cancelled"
         return True
 
+    def list_task_continuations(
+        self, *, session_id: str | None = None, state: str | None = None
+    ) -> list[dict]:
+        return [
+            dict(cont)
+            for cont in self._continuations.values()
+            if (session_id is None or cont["session_id"] == session_id)
+            and (state is None or cont["state"] == state)
+        ]
+
     def list_ready_continuations(self) -> list[dict]:
         ready = []
         for task_id, cont in self._continuations.items():
             task = self._tasks.get(task_id)
-            if cont["state"] == "pending" and task and task["status"] in (
-                "succeeded",
-                "failed",
-                "cancelled",
+            if (
+                cont["state"] == "pending"
+                and task
+                and task["status"]
+                in (
+                    "succeeded",
+                    "failed",
+                    "cancelled",
+                )
             ):
-                ready.append({**cont, "task_status": task["status"],
-                              "exit_code": task.get("exit_code"),
-                              "output_path": task.get("output_path"),
-                              "output_preview": task.get("output_preview")})
+                ready.append(
+                    {
+                        **cont,
+                        "task_status": task["status"],
+                        "exit_code": task.get("exit_code"),
+                        "output_path": task.get("output_path"),
+                        "output_preview": task.get("output_preview"),
+                    }
+                )
         return ready
 
     def claim_task_continuation(self, task_id: str) -> bool:

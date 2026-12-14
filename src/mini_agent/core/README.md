@@ -5,7 +5,8 @@
 
 ## 硬性约束
 
-- 只 import 标准库与 `core` 内部模块，禁止第三方依赖。
+- 只 import 标准库与 `core` 内部模块（`agent.py` 对 `..tools.ToolRegistry` 的
+  类型依赖是唯一例外，不得依赖具体工具实现），禁止第三方依赖。
 - 禁止 `print` / `input` / 日志输出；I/O 属于接口层。
 - 禁止模块级可变状态与 import 期的网络、文件副作用。
 - 公开数据结构用 `@dataclass(kw_only=True)`；文件以
@@ -16,10 +17,10 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `agent.py` | `Agent`：`run` / `run_stream` / `reset` / `compact` / `suggest_title`；`generate_title`（与会话解耦的纯函数式标题生成） |
-| `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage` |
+| `agent.py` | `Agent`：`run` / `run_stream` / `notify` / `resume` / `reset` / `compact` / `suggest_title`；`generate_title`（与会话解耦的纯函数式标题生成） |
+| `messages.py` | `Context`、`SystemMessage`、`UserMessage`、`AssistantMessage`、`ToolRequest`、`ToolResponse`、`SummaryMessage`、`NotificationMessage` |
 | `model.py` | `ChatModel` / `StreamingChatModel` / `ReasoningEffortModel` 端口、`TextChunk` / `ReasoningChunk` / `MessageDone` |
-| `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `RunFinished` |
+| `events.py` | `TextDelta` / `ReasoningDelta` / `ToolCallStarted` / `ToolCallFinished` / `TaskSubmitted` / `TaskSuspended` / `RunFinished` |
 | `tokens.py` | `estimate_tokens()` / `estimate_context_tokens()`、`TokenUsage` 与 `ContextUsage` |
 | `history.py` | `HistoryStore` 端口、`SessionSummary`、`InMemoryHistoryStore` |
 | `config.py` | TOML 加载、合并、环境变量覆盖与 `AGENTS.md` 项目指令 |
@@ -34,8 +35,15 @@
   强度；不实现时 `Agent` 只记录设置值。
 - `ToolControlModel.set_tools_enabled(enabled)`：可选接口，压缩摘要时临时关闭
   工具，避免模型发起工具调用。
+- `DeferredTaskPort.schedule(tool_call_id=..., tool_name=..., params=...) -> task_id`：
+  后台任务调度端口，由接口层注入（`Agent.set_deferred_task_port`）。core 不做 I/O，
+  只通过该端口把 `background_bash`（提交即回执）与 `background_bash_wait`（挂起型）
+  的调用登记成后台任务。
 - `HistoryStore.load(session_id)` / `save(session_id, history)`：覆盖式历史存储。
-  另含 `get_title` / `set_title` / `exists` / `list_sessions` 管理会话标题与列表。
+  另含 `get_title` / `set_title` / `exists` / `list_sessions` 管理会话标题与列表，
+  以及 `background_tasks` / `task_continuations` 的入队、领取、租约、终态与续跑状态
+  方法（`create_background_task`、`claim_background_task`、`list_ready_continuations`、
+  `claim_task_continuation` 等，见 `history.py` 的 Protocol）。
   核心只定义端口，内存实现也在本层。
 
 ## 主循环语义
@@ -66,6 +74,24 @@
 - `Agent.history` 返回列表快照（消息对象仍共享）；修改返回的列表不影响内部。
 - `reset()` 只保留当前 `system` 消息。
 
+## 后台任务与通知回合
+
+- **提交即回执（通知型，主路径）**：`schedules_task=True` 的工具（`background_bash`）在
+  `_handle_tool_requests` 里经 `DeferredTaskPort.schedule` 登记后立即得到 `task_id`，
+  yield `TaskSubmitted` 并补一条 `ToolResponse` 回执（`Tool.submitted_ack(task_id)`），
+  本回合照常继续。任务到终态后由接口层把 `NotificationMessage` 追加进历史并调用
+  `Agent.notify(content)`——**不追加 UserMessage**，直接从模型调用开始新回合。
+- **挂起型（`background_bash_wait`，可选变体）**：`deferred=True` 的工具调用不填
+  `ToolResponse`，yield `TaskSuspended(task_id, tool_call_id)` 结束本回合；
+  `Agent.resume(tool_call_id, content)` 用同 `tool_call_id` 补 `ToolResponse`，
+  从 `_unanswered_tool_requests()` 找到尚未应答的调用后继续主循环。
+- `NotificationMessage` 的 `ContextType` 为 `"notification"`；`_split_turns` 把它当轮次
+  边界，`_render_transcript` 记为 `[系统通知]`，`first_user_text()` 只认 `UserMessage`
+  不受影响；provider 适配器（`providers/openai.py`）把它映射成带 `[系统通知]` 前缀的
+  user 角色内容，前端用系统气泡渲染。
+- 事件：`task_submitted`（`task_id`、`tool_call_id`、`tool_name`、`params`）与
+  `task_suspended`（同字段）见下表；接口层可据此轮询会话状态并重载消息。
+
 ## 事件
 
 | `type` | 字段 | 说明 |
@@ -74,6 +100,8 @@
 | `reasoning` | `text` | 增量思考过程；不写入最终回复，也不持久化 |
 | `tool_call` | `id`、`tool_name`、`params` | 开始执行工具 |
 | `tool_result` | `id`、`content` | 工具执行结果 |
+| `task_submitted` | `task_id`、`tool_call_id`、`tool_name`、`params` | 已把一次调用提交为后台任务（立即回执） |
+| `task_suspended` | `task_id`、`tool_call_id`、`tool_name`、`params` | 挂起型工具调用：本回合挂起，完成后用同一 `tool_call_id` 续跑 |
 | `done` | `message`、`usage` | 一轮结束，携带完整 assistant 消息与上下文用量 |
 
 `ReasoningDelta` 只在 provider 返回 `reasoning_content`（DeepSeek 等）时出现，
@@ -113,7 +141,7 @@ provider 适配器会把 `reasoning_content` 回传给模型（DeepSeek 的要�
 
 `Context.to_dict()` / `Context.from_dict()` 是与框架无关的序列化：assistant 额外
 带 `tool_calls` 与非空 `reasoning_content`，tool 额外带 `tool_call_id`，
-summary 仅带内容，未知 `type` 抛 `ValueError`。`SqliteHistoryStore` 即按此 JSON 落盘。
+summary / notification 仅带内容，未知 `type` 抛 `ValueError`。`SqliteHistoryStore` 即按此 JSON 落盘。
 
 ## 测试
 

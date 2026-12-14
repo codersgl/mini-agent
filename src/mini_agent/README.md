@@ -14,7 +14,7 @@
 - `storage/`：`HistoryStore` 的持久化实现。
 - `tools/`：`Tool` 协议、注册表与内置工具。
 - `bootstrap.py`：组合根，把配置、模型、工具装配成 `Agent`。
-- `interfaces/`：CLI / Web 等入口，只做 I/O 与协议适配。
+- `interfaces/`：CLI / Web / worker 等入口，只做 I/O 与协议适配。
 
 ## 公开门面
 
@@ -33,7 +33,30 @@
 | `providers/` | 模型适配器 |
 | `storage/` | 历史存储适配器 |
 | `tools/` | 工具协议与内置工具，新增规范见 [tools/AGENTS.md](tools/AGENTS.md) |
-| `interfaces/` | CLI / Web 入口，见 [interfaces/README](interfaces/README.md) |
+| `interfaces/` | CLI / Web / worker 入口，见 [interfaces/README](interfaces/README.md) |
+
+## 后台任务（跨层）
+
+- `tools/background.py` 的 `background_bash`（`schedules_task=True`）经接口层注入的
+  `core.agent.DeferredTaskPort.schedule(...)` 落库为 `background_tasks` 的 queued 任务
+  与 `task_continuations` 的 pending 项，并立即 yield `TaskSubmitted` + 回执
+  `ToolResponse`，原回合照常结束（提交即回执）。
+- 独立进程 `mini-agent-worker`（`interfaces/worker.py` 的 `BackgroundTaskWorker`）从
+  SQLite 租约队列领取：`claim_background_task`（`attempt+1`、`worker_id`、`lease_until`）、
+  心跳续租；租约过期的由 `requeue_expired_background_tasks` 重新入队（超过上限判 failed）。
+  执行 cwd 为会话所属工作区 root，与 `bash` 共用 `pre_bash` / `post_bash` 钩子与
+  `shell_environment_policy`；全量输出落 `~/.mini-agent/tasks/<task_id>.log`，
+  只有截断的 `output_preview` 会进上下文。
+- 任务终态后，web 进程的续跑线程（`interfaces/web/tasks.py` 的 `start_continuation_loop`、
+  `SessionManager.process_task_continuations`）拿 `session.lock`：`kind=notify` 追加
+  `NotificationMessage` 并 `Agent.notify(text)` 起新回合；`kind=resume`（挂起型变体
+  `background_bash_wait`）用同一 `tool_call_id` 的 `ToolResponse` 调 `Agent.resume(...)`。
+  启动时 `reset_resumed_continuations` 做对账。
+- 不变量：每 session 一把 `session.lock`；`manager.save` 是整份 history 覆盖写、只在
+  回合边界落盘；会话缓存进程内、uvicorn 单 worker，所以续跑只能在 web 进程；`core`
+  不做 I/O，调度只走端口；读接口走快照不加锁；at-least-once（可重跑，任务需幂等）。
+- 设计取舍：本地 worker 进程 + SQLite 租约队列（不引入 Redis / Celery）；通知型为主、
+  挂起型为可选变体；放弃进程内线程、脱离子进程等备选。
 
 ## 扩展点
 

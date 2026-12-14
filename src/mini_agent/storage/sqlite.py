@@ -39,6 +39,7 @@ _TASK_SELECT = ", ".join(_TASK_FIELDS)
 def _task_row(row: tuple[Any, ...]) -> dict[str, Any]:
     return dict(zip(_TASK_FIELDS, row, strict=True))
 
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS session_history (
     session_id TEXT PRIMARY KEY,

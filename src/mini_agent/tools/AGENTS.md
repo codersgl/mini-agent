@@ -18,6 +18,10 @@
 - **失败就抛出带清晰信息的异常**。`Agent._execute` 会把异常转成
   `Tool '<name>' failed: <exc>` 交给模型，不要吞异常或返回错误字符串。
 - **不要把 `params` 当作可信输入**：模型可能漏传或传错类型，先校验再使用。
+- **后台任务工具**用类属性标记：`schedules_task=True` 表示「提交即回执」（需实现
+  `submitted_ack(task_id) -> str`，如 `background_bash`）；`deferred=True` 表示挂起型
+  （如 `background_bash_wait`）。二者都由 `Agent` 通过接口层注入的
+  `DeferredTaskPort` 调度，`__call__` 不应被直接调用（当前未启用时抛 RuntimeError）。
 
 ## 2. 模板
 

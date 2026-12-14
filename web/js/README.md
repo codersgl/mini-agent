@@ -19,6 +19,9 @@
 - 首次加载创建会话，把 `session_id` 存入 `localStorage`；刷新后从
   `GET /sessions/{id}/messages` 恢复历史。
 - 发送消息走流式端点，增量文本、思考过程、工具调用和工具输出实时渲染。
+- 后台任务：`task_submitted` / `task_suspended` 事件触发 `pollTaskContinuation`
+  轮询 `GET /sessions/{id}/status`，`pending_continuation` 变 false 后重载该会话
+  消息（`session.js`）；`task_suspended` 还会显示「已提交后台任务」提示。
 - 流式渲染对高频 delta 做节流（约 80ms 合并一次，长文本自适应拉长间隔），并在
   **流式阶段跳过 highlight.js 代码高亮与 KaTeX 公式排版**（只做轻量转义/结构），
   在段落/工具调用边界和回合结束时再做一次完整的最终渲染，避免每个增量都整段重排
