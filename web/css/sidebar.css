@@ -213,11 +213,20 @@
 
 .connection {
   display: flex;
+  flex: 1 1 auto;
   gap: 8px;
   align-items: center;
   min-width: 0;
   color: var(--sidebar-muted);
   font-size: 12px;
+}
+
+/* 状态文案过长时省略，避免把右侧三个图标按钮挤出去。 */
+#statusText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .status-dot {

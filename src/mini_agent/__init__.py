@@ -27,6 +27,7 @@ from .core.history import HistoryStore, InMemoryHistoryStore, SessionSummary
 from .core.messages import (
     AssistantMessage,
     Context,
+    ImageAttachment,
     SummaryMessage,
     SystemMessage,
     ToolRequest,
@@ -58,6 +59,7 @@ __all__ = [
     "ContextUsage",
     "EchoTool",
     "HistoryStore",
+    "ImageAttachment",
     "InMemoryHistoryStore",
     "MessageDone",
     "MiniAgentError",

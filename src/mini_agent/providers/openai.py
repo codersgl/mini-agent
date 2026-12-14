@@ -19,6 +19,7 @@ from ..core.messages import (
     SummaryMessage,
     ToolRequest,
     ToolResponse,
+    UserMessage,
 )
 from ..core.model import MessageDone, ModelEvent, ReasoningChunk, TextChunk
 from ..core.tokens import TokenUsage
@@ -307,6 +308,29 @@ def _to_wire(
                 out[-1]["content"] = f"{out[-1]['content']}\n\n{c.content}"
             else:
                 out.append({"role": "system", "content": c.content})
+        elif isinstance(c, UserMessage):
+            out.append({"role": "user", "content": _user_content(c)})
         else:
             out.append({"role": c.type, "content": c.content})
     return out
+
+
+def _image_url_part(media_type: str, data: str) -> dict[str, Any]:
+    return {
+        "type": "image_url",
+        "image_url": {"url": f"data:{media_type};base64,{data}"},
+    }
+
+
+def _user_content(message: UserMessage) -> str | list[dict[str, Any]]:
+    """纯文本用户消息保持字符串；带图片时构造 OpenAI 多模态 parts 列表。"""
+    if not message.attachments:
+        return message.content
+    parts: list[dict[str, Any]] = []
+    if message.content:
+        parts.append({"type": "text", "text": message.content})
+    parts.extend(
+        _image_url_part(image.media_type, image.data)
+        for image in message.attachments
+    )
+    return parts

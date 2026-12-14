@@ -38,6 +38,27 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `POST /sessions/{id}/reset` | 清空上下文（保留 system prompt），返回 204 |
 | `DELETE /sessions/{id}` | 删除会话（历史与标题一并清除），返回 204；会话不存在返回 404 |
 
+## 发送消息的请求体
+
+`POST /sessions/{id}/messages` 与 `.../messages/stream` 接受同一个 JSON 体：
+
+```json
+{
+  "message": "帮我看看这张图",
+  "images": [{ "media_type": "image/png", "data": "<base64>" }]
+}
+```
+
+- `message` 可为空字符串，但 `message` 与 `images` 不能同时为空（否则 422）。
+- `images[].data` 为 **base64 编码且不含 `data:` 前缀**；`media_type` 支持
+  `image/png` / `image/jpeg` / `image/gif` / `image/webp`。
+- 限制：最多 4 张、单张解码后不超过 3 MB、类型须在白名单内，越界返回 400；
+  请求体整体上限 20 MB。若模型不支持图片输入，provider 会返回错误，按普通请求
+  错误处理即可。
+- 图片随用户消息写入历史（`UserMessage.attachments`），多模态适配器会把它转成
+  OpenAI `image_url`（data URL）内容块下发给模型。Web 前端在输入框粘贴图片即可
+  添加，发送前会在本地压缩并生成缩略图预览。
+
 ## SSE 事件
 
 每条事件的 `data` 是一个 JSON 对象：
@@ -85,7 +106,7 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
   访问同一 `session_id` 会按全新会话恢复。前端侧栏的「⋯」菜单提供重命名、重新
   生成标题与删除，删除的是当前会话时自动新建空会话。
 - 端点是同步函数，由 Starlette 放入线程池执行，不会阻塞事件循环。
-- 请求体只接受消息文本；API key 只从服务端环境变量或配置读取。
+- 请求体只接受消息文本与（可选的）base64 图片；API key 只从服务端环境变量或配置读取。
 
 ## 前端
 

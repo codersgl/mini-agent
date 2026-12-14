@@ -20,6 +20,7 @@ from .events import (
 from .messages import (
     AssistantMessage,
     Context,
+    ImageAttachment,
     SummaryMessage,
     SystemMessage,
     ToolRequest,
@@ -266,28 +267,47 @@ class Agent:
             raise MiniAgentError("模型没有返回可用的标题")
         return title
 
-    def run(self, message: str) -> AssistantMessage:
+    def run(
+        self,
+        message: str,
+        attachments: Sequence[ImageAttachment] | None = None,
+    ) -> AssistantMessage:
         """执行一轮对话，返回最终的 assistant 消息。
 
         循环到模型不再请求工具为止，不设步数上限；调用方通过中断
-        （CLI 的 Ctrl+C、Web 的断开连接）随时终止。
+        （CLI 的 Ctrl+C、Web 的断开连接）随时终止。``attachments`` 为随该条
+        用户消息一起发送的图片（多模态输入）。
         """
-        for event in self._events(message, streaming=False):
+        for event in self._events(
+            message, streaming=False, attachments=attachments
+        ):
             if isinstance(event, RunFinished):
                 return event.message
         raise RuntimeError("运行结束时没有产出 RunFinished")
 
-    def run_stream(self, message: str) -> Iterator[RunEvent]:
+    def run_stream(
+        self,
+        message: str,
+        attachments: Sequence[ImageAttachment] | None = None,
+    ) -> Iterator[RunEvent]:
         """流式执行一轮对话，产出文本增量与工具调用事件。
 
         ``RunFinished`` 是最后一个事件，其 ``message`` 与 :meth:`run` 的返回值
         一致。模型未实现 ``stream`` 时退化为一次性调用，事件序列保持不变。
         """
-        return self._events(message, streaming=True)
+        return self._events(message, streaming=True, attachments=attachments)
 
-    def _events(self, message: str, *, streaming: bool) -> Iterator[RunEvent]:
+    def _events(
+        self,
+        message: str,
+        *,
+        streaming: bool,
+        attachments: Sequence[ImageAttachment] | None = None,
+    ) -> Iterator[RunEvent]:
         """主循环本体；``run`` 与 ``run_stream`` 共享同一套语义。"""
-        self._history.append(UserMessage(content=message))
+        self._history.append(
+            UserMessage(content=message, attachments=list(attachments or []))
+        )
 
         while True:
             response, usage = yield from self._call_model(streaming=streaming)

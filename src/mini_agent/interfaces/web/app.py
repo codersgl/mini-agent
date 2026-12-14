@@ -16,10 +16,11 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ...core.config import load_settings, normalize_reasoning_effort
 from ...core.errors import ConfigError, MiniAgentError
+from ...core.messages import ImageAttachment
 from ...storage import SqliteHistoryStore
 from .security import SecurityConfig, SecurityMiddleware
 from .sessions import Session, SessionManager
@@ -40,9 +41,53 @@ class _NoCacheStaticFiles(StaticFiles):
         return response
 
 
+class ImageAttachmentRequest(BaseModel):
+    """一条随消息上传的图片（base64，无 data URL 前缀）。"""
+
+    media_type: str = "image/png"
+    data: str
+
+
+# 图片与文本的边界：限制张数、单张大小与允许的 MIME，避免内存被撑爆。
+MAX_IMAGES = 4
+MAX_IMAGE_BYTES = 3_000_000
+ALLOWED_IMAGE_TYPES = frozenset(
+    {"image/png", "image/jpeg", "image/gif", "image/webp"}
+)
+
+
 class ChatRequest(BaseModel):
-    # 单条消息上限，避免超大输入撑爆内存 / 上下文。
-    message: str = Field(min_length=1, max_length=100_000)
+    # 单条消息上限，避免超大输入撑爆内存 / 上下文。允许为空——只要带有图片。
+    message: str = Field(default="", max_length=100_000)
+    images: list[ImageAttachmentRequest] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _require_text_or_image(self) -> ChatRequest:
+        if not self.message.strip() and not self.images:
+            raise ValueError("消息内容不能为空")
+        return self
+
+
+def _parse_attachments(images: list[ImageAttachmentRequest]) -> list[ImageAttachment]:
+    """校验并转换请求里的图片；非法时抛 400。"""
+    if len(images) > MAX_IMAGES:
+        raise HTTPException(
+            status_code=400, detail=f"最多支持 {MAX_IMAGES} 张图片"
+        )
+    attachments: list[ImageAttachment] = []
+    for image in images:
+        media_type = image.media_type.strip().lower()
+        if media_type not in ALLOWED_IMAGE_TYPES:
+            raise HTTPException(
+                status_code=400, detail=f"不支持的图片类型: {image.media_type}"
+            )
+        if not image.data:
+            continue
+        # base64 长度约为原始字节的 4/3，据此估算真实大小。
+        if len(image.data) * 3 // 4 > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=400, detail="单张图片过大")
+        attachments.append(ImageAttachment(media_type=media_type, data=image.data))
+    return attachments
 
 
 class SessionInfo(BaseModel):
@@ -235,9 +280,10 @@ def regenerate_session_title(session_id: str, request: Request) -> TitleInfo:
 def send_message(session_id: str, body: ChatRequest, request: Request) -> ChatResponse:
     manager = _manager(request)
     session = manager.get(session_id)
+    attachments = _parse_attachments(body.images)
     with session.lock:
         try:
-            reply = session.agent.run(body.message)
+            reply = session.agent.run(body.message, attachments=attachments)
         except MiniAgentError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         manager.save(session_id, session.agent)
@@ -355,10 +401,14 @@ def compact_session(session_id: str, request: Request) -> CompactResponse:
 
 
 def _sse_events(
-    session_id: str, session: Session, manager: SessionManager, message: str
+    session_id: str,
+    session: Session,
+    manager: SessionManager,
+    message: str,
+    attachments: list[ImageAttachment] | None = None,
 ) -> Iterator[str]:
     with session.lock:
-        stream = session.agent.run_stream(message)
+        stream = session.agent.run_stream(message, attachments=attachments)
         try:
             for event in stream:
                 yield _sse(event.to_dict())
@@ -383,8 +433,9 @@ def stream_message(
     回合结束后追加一个 ``title`` 事件（会话标题）。"""
     manager = _manager(request)
     session = manager.get(session_id)
+    attachments = _parse_attachments(body.images)
     return StreamingResponse(
-        _sse_events(session_id, session, manager, body.message),
+        _sse_events(session_id, session, manager, body.message, attachments),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

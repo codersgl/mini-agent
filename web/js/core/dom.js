@@ -41,6 +41,7 @@ export const els = {
   messages: document.querySelector("#messages"),
   jumpBottom: document.querySelector("#jumpBottom"),
   composer: document.querySelector("#composer"),
+  attachments: document.querySelector("#attachments"),
   input: document.querySelector("#input"),
   send: document.querySelector("#send"),
   stop: document.querySelector("#stop"),

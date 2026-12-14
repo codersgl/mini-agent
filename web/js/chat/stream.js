@@ -6,9 +6,11 @@
  */
 
 import { readError } from "../core/api.js";
+import { toPayloads } from "../core/attachments.js";
 import { authHeaders } from "../core/auth.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
+import { clearPending } from "../ui/attachments.js";
 import { autoResize } from "../ui/composer.js";
 import {
   rememberContextUsage,
@@ -29,6 +31,7 @@ import {
   markConnectionError,
   setStatus,
 } from "../ui/status.js";
+import { toast } from "../ui/toast.js";
 import {
   appendAssistantNotice,
   appendErrorBlock,
@@ -62,14 +65,18 @@ export function abortStreaming() {
 
 const STOP_GUARD_MS = 400;
 
-export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
+export async function sendMessage(
+  rawMessage,
+  { keepDraft = false, attachments = [] } = {},
+) {
   const message = String(rawMessage ?? "").trim();
-  if (!message) {
+  const images = toPayloads(attachments);
+  if (!message && images.length === 0) {
     return;
   }
 
-  // 斜杠命令不进入对话历史，由命令模块直接处理。
-  if (message.startsWith("/")) {
+  // 斜杠命令不进入对话历史，由命令模块直接处理（图片随命令一起时按普通消息处理）。
+  if (images.length === 0 && message.startsWith("/")) {
     closeSlashMenu();
     // 生成中保留输入，避免命令被清掉却只得到一条错误提示。
     if (state.streaming) {
@@ -91,6 +98,10 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
 
   // 生成期间提交的消息先排队，本轮正常结束后自动发送。
   if (state.streaming) {
+    if (images.length > 0) {
+      toast("正在生成回复，图片需等本轮结束后再发送", "info");
+      return;
+    }
     // 已有排队消息时合并成一条，不丢内容。
     queueMessage(state.queued ? `${state.queued}\n${message}` : message);
     els.input.value = "";
@@ -121,11 +132,12 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
   const view = getView(sessionId);
 
   view.querySelector(".welcome")?.remove();
-  appendUserMessage(message, view);
+  appendUserMessage(message, view, attachments);
   scrollToBottom();
   if (!keepDraft) {
     els.input.value = "";
     autoResize();
+    clearPending();
   }
 
   // 进入生成状态：记录「哪个会话在生成」，并切换输入区为停止按钮。
@@ -168,7 +180,7 @@ export async function sendMessage(rawMessage, { keepDraft = false } = {}) {
           Accept: "text/event-stream",
           ...authHeaders(),
         },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, images }),
         signal: controller.signal,
       },
     );

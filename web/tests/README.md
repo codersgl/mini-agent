@@ -6,6 +6,7 @@
 | 文件 | 覆盖 |
 | --- | --- |
 | `markdown.test.js` | Markdown 渲染器 |
+| `attachments.test.js` | 图片附件工具（类型校验、data URL、请求负载） |
 | `sendMode.test.js` | 发送快捷键判定（Enter / ⌘·Ctrl+Enter） |
 | `slash.test.js` | 斜杠命令解析 |
 | `themeMode.test.js` | 主题模式归一化与实际主题解析 |

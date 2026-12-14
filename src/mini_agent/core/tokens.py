@@ -13,10 +13,20 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .messages import AssistantMessage, Context, SummaryMessage, ToolResponse
+from .messages import (
+    AssistantMessage,
+    Context,
+    SummaryMessage,
+    ToolResponse,
+    UserMessage,
+)
 
 # 每条消息除内容外的角色/分隔符开销。
 _MESSAGE_OVERHEAD = 4
+
+# 一张图片的近似 token 开销。真实值取决于分辨率与模型，这里取一个稳定的
+# 经验常量，避免把庞大的 base64 字符按文本分词而严重高估上下文用量。
+_IMAGE_TOKENS = 800
 
 # 按字符类别批量计价（用 C 层正则扫描，避免逐字符 Python 循环，长文本快数倍）：
 # - CJK / 假名 / 韩文 / 全角符号大致 1 token/字；
@@ -45,6 +55,8 @@ def estimate_tokens(text: str | None) -> int:
 
 def _message_tokens(message: Context) -> int:
     tokens = estimate_tokens(message.content) + _MESSAGE_OVERHEAD
+    if isinstance(message, UserMessage) and message.attachments:
+        tokens += _IMAGE_TOKENS * len(message.attachments)
     if isinstance(message, AssistantMessage):
         tokens += estimate_tokens(message.reasoning_content)
         for call in message.tool_calls:

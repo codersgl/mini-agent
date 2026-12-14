@@ -4,6 +4,7 @@ from openai import Omit
 
 from mini_agent import (
     AssistantMessage,
+    ImageAttachment,
     MessageDone,
     ModelConfig,
     OpenAICompatibleModel,
@@ -121,6 +122,45 @@ def test_reasoning_effort_is_omitted_by_default() -> None:
 
     payload = model.client.chat.completions.payloads[-1]
     assert "reasoning_effort" not in payload
+
+
+def test_user_message_with_images_becomes_multimodal_parts() -> None:
+    wire = _to_wire(
+        [
+            UserMessage(
+                content="看图",
+                attachments=[
+                    ImageAttachment(media_type="image/png", data="AAAA"),
+                    ImageAttachment(media_type="image/jpeg", data="BBBB"),
+                ],
+            )
+        ]
+    )
+
+    assert wire[0]["role"] == "user"
+    parts = wire[0]["content"]
+    assert parts[0] == {"type": "text", "text": "看图"}
+    assert parts[1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,AAAA"},
+    }
+    assert parts[2]["image_url"]["url"] == "data:image/jpeg;base64,BBBB"
+
+
+def test_image_only_user_message_has_no_text_part() -> None:
+    wire = _to_wire(
+        [UserMessage(attachments=[ImageAttachment(media_type="image/webp", data="Q")])]
+    )
+
+    parts = wire[0]["content"]
+    assert len(parts) == 1
+    assert parts[0]["type"] == "image_url"
+
+
+def test_plain_user_message_stays_a_string() -> None:
+    wire = _to_wire([UserMessage(content="hi")])
+
+    assert wire[0] == {"role": "user", "content": "hi"}
 
 
 def test_summary_message_is_merged_into_system_prompt() -> None:

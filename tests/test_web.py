@@ -815,3 +815,88 @@ def test_message_length_limit_rejected(make_client) -> None:
         f"/sessions/{session_id}/messages", json={"message": "x" * 100_001}
     )
     assert response.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# 粘贴图片：多模态消息
+# --------------------------------------------------------------------------- #
+
+
+def test_message_with_images_persists_attachments(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "看图",
+            "images": [{"media_type": "image/png", "data": "AAAA"}],
+        },
+    )
+
+    assert response.status_code == 200
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    user = next(m for m in history if m["type"] == "user")
+    assert user["content"] == "看图"
+    assert user["attachments"] == [{"media_type": "image/png", "data": "AAAA"}]
+
+
+def test_image_only_message_is_accepted(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"message": "", "images": [{"media_type": "image/jpeg", "data": "QQ"}]},
+    )
+
+    assert response.status_code == 200
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    user = next(m for m in history if m["type"] == "user")
+    assert user["content"] == ""
+    assert len(user["attachments"]) == 1
+
+
+def test_stream_message_with_images_is_persisted(make_client) -> None:
+    client = make_client(StreamingEchoModel())
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages/stream",
+        json={"message": "看图", "images": [{"media_type": "image/png", "data": "AA"}]},
+    )
+
+    assert response.status_code == 200
+    history = client.get(f"/sessions/{session_id}/messages").json()
+    user = next(m for m in history if m["type"] == "user")
+    assert user["attachments"][0]["data"] == "AA"
+
+
+def test_invalid_image_type_rejected(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "x",
+            "images": [{"media_type": "image/svg+xml", "data": "AA"}],
+        },
+    )
+
+    assert response.status_code == 400
+
+
+def test_too_many_images_rejected(make_client) -> None:
+    client = make_client()
+    session_id = _new_session(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "x",
+            "images": [{"media_type": "image/png", "data": "AA"}] * 20,
+        },
+    )
+
+    assert response.status_code == 400

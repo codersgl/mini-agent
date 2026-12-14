@@ -8,6 +8,7 @@ import { readStorage } from "../core/storage.js";
 import { compactContext } from "../chat/commands.js";
 import { newChat } from "../chat/session.js";
 import { sendMessage, abortStreaming } from "../chat/stream.js";
+import { addFromClipboard, getPending, initAttachments } from "./attachments.js";
 import { copyCode, copySessionId } from "./clipboard.js";
 import { autoResize, usePrompt } from "./composer.js";
 import { cancelQueue } from "./queue.js";
@@ -22,10 +23,15 @@ import { toggleTheme } from "./theme.js";
 
 export function bindEvents() {
   initSlashMenu();
+  initAttachments();
 
   els.composer.addEventListener("submit", (event) => {
     event.preventDefault();
-    sendMessage(els.input.value);
+    sendMessage(els.input.value, { attachments: getPending() });
+  });
+
+  els.input.addEventListener("paste", (event) => {
+    addFromClipboard(event, { disabled: state.streaming });
   });
 
   els.input.addEventListener("keydown", (event) => {

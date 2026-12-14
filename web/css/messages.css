@@ -54,6 +54,29 @@
   border-radius: 16px 16px 4px 16px;
 }
 
+.message.user .bubble-text {
+  white-space: pre-wrap;
+}
+
+.bubble-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.bubble-text + .bubble-images {
+  margin-top: 8px;
+}
+
+.bubble-image {
+  display: block;
+  max-width: 220px;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
 .message.assistant .bubble {
   flex: 1 1 auto;
   padding-top: 1px;

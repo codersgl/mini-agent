@@ -18,9 +18,9 @@ function resolveTarget(container) {
   return container ?? currentView() ?? els.messages;
 }
 
-export function appendUserMessage(content, container) {
-  // 第一条用户消息同时成为对话标题。
-  if (titleIsDefault()) {
+export function appendUserMessage(content, container, attachments = []) {
+  // 第一条用户消息同时成为对话标题（图片消息没有文字时跳过）。
+  if (content && titleIsDefault()) {
     setChatTitle(content);
   }
 
@@ -29,7 +29,28 @@ export function appendUserMessage(content, container) {
 
   const bubble = document.createElement("div");
   bubble.className = "bubble";
-  bubble.textContent = content;
+
+  if (content) {
+    const text = document.createElement("div");
+    text.className = "bubble-text";
+    text.textContent = content;
+    bubble.append(text);
+  }
+
+  const images = Array.isArray(attachments) ? attachments : [];
+  if (images.length > 0) {
+    const grid = document.createElement("div");
+    grid.className = "bubble-images";
+    for (const attachment of images) {
+      const img = document.createElement("img");
+      img.className = "bubble-image";
+      img.src = attachment.dataUrl || attachment.src || "";
+      img.alt = attachment.name || "图片";
+      img.loading = "lazy";
+      grid.append(img);
+    }
+    bubble.append(grid);
+  }
 
   article.append(bubble);
   resolveTarget(container).append(article);

@@ -6,6 +6,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `api.js` | fetch 封装与错误提取 |
+| `attachments.js` | 图片附件纯工具：类型校验、data URL 与请求负载转换 |
 | `auth.js` | 从启动地址自举一次性 token，附 `Authorization: Bearer` |
 | `config.js` | 存储键、思考强度选项、欢迎页示例、头像 SVG |
 | `dom.js` | 页面节点集中查询 |

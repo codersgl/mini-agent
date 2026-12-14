@@ -5,6 +5,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
+| `attachments.js` | 待发送图片：粘贴捕获、压缩、缩略图预览与清理 |
 | `clipboard.js` | 剪贴板（优先 Clipboard API，回退 `execCommand`） |
 | `composer.js` | 输入框尺寸、焦点、快捷提示词与会话草稿 |
 | `context.js` | 上下文用量进度条 |

@@ -8,6 +8,7 @@ from mini_agent import (
     AssistantMessage,
     Context,
     HistoryStore,
+    ImageAttachment,
     InMemoryHistoryStore,
     SqliteHistoryStore,
     SystemMessage,
@@ -60,6 +61,29 @@ def test_round_trips_each_message_type() -> None:
     restored = [Context.from_dict(message.to_dict()) for message in messages]
 
     assert restored == messages
+
+
+def test_user_message_with_images_round_trips() -> None:
+    message = UserMessage(
+        content="看图",
+        attachments=[
+            ImageAttachment(media_type="image/png", data="AAAA"),
+            ImageAttachment(media_type="image/jpeg", data="BBBB"),
+        ],
+    )
+
+    data = message.to_dict()
+    assert [a["media_type"] for a in data["attachments"]] == [
+        "image/png",
+        "image/jpeg",
+    ]
+    assert Context.from_dict(data) == message
+
+
+def test_user_message_without_images_omits_attachments() -> None:
+    data = UserMessage(content="hi").to_dict()
+
+    assert "attachments" not in data
 
 
 def test_assistant_without_tool_calls_round_trips() -> None:

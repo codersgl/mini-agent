@@ -432,7 +432,7 @@ wheels = [
 ]
 
 [[package]]
-name = "mini-agent"
+name = "mini-agent-toolkit"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

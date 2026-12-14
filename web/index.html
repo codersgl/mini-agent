@@ -70,19 +70,6 @@
           <div class="session-row">
             <span class="session-label">会话</span>
             <code class="session-id" id="sessionId">—</code>
-            <button
-              id="copySession"
-              class="icon-button on-dark"
-              type="button"
-              aria-label="复制会话 ID"
-              title="复制会话 ID"
-              disabled
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="9" width="11" height="11" rx="2" />
-                <path d="M5 15V6a2 2 0 0 1 2-2h9" />
-              </svg>
-            </button>
           </div>
           <div class="sidebar-status">
             <div class="connection" role="status">
@@ -90,6 +77,19 @@
               <span id="statusText">正在连接</span>
             </div>
             <div class="sidebar-actions">
+              <button
+                id="copySession"
+                class="icon-button on-dark"
+                type="button"
+                aria-label="复制会话 ID"
+                title="复制会话 ID"
+                disabled
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+                </svg>
+              </button>
               <button id="themeToggle" class="icon-button on-dark" type="button" aria-label="切换主题" title="切换主题">
                 <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
                   <circle cx="12" cy="12" r="4" />
@@ -190,6 +190,7 @@
             </button>
           </div>
           <div class="slash-menu" id="slashMenu" role="listbox" aria-label="可用命令" hidden></div>
+          <div id="attachments" class="attachments" aria-label="待发送图片" hidden></div>
           <form class="composer" id="composer" autocomplete="off">
             <textarea
               id="input"

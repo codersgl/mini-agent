@@ -5,6 +5,7 @@ import { STORAGE_KEYS } from "../core/config.js";
 import { els } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { readStorage, removeStorage, writeStorage } from "../core/storage.js";
+import { clearPending } from "../ui/attachments.js";
 import { focusInput, hasDraft, restoreDraft, saveDraft } from "../ui/composer.js";
 import { refreshContextUsage, showContextFor } from "../ui/context.js";
 import { refundQueueToSession } from "../ui/queue.js";
@@ -73,6 +74,7 @@ export async function createNewSession({ greeting = true, replaces = null } = {}
   refreshStreamingUi();
   clearMessages({ welcome: true });
   restoreDraft(state.sessionId);
+  clearPending();
   setStatus("online", "本地接口在线");
 
   // 被替换掉的空会话（若后端确实删除了）清掉它的缓存视图即可。
@@ -125,6 +127,8 @@ export async function openSession(sessionId) {
 
   const previous = state.sessionId;
   saveDraft(previous);
+  // 切换会话时清空待发送图片，避免把为上个会话准备的图片误发到当前会话。
+  clearPending();
   // 离开时把该会话排队的消息退回它的草稿，避免发到别的会话。
   refundQueueToSession(previous);
 

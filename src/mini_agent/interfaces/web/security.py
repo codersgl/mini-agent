@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-DEFAULT_MAX_BODY = 1_000_000  # 1 MB，足够容纳一条用户消息
+DEFAULT_MAX_BODY = 20_000_000  # 20 MB：为粘贴的图片（base64）预留空间
 _CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # 允许内联脚本/样式：index.html 有主题自举的内联 <script>，KaTeX 也会注入内联样式。

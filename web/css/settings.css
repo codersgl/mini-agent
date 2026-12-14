@@ -5,7 +5,7 @@
 .sidebar-actions {
   display: flex;
   flex: 0 0 auto;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
 }
 

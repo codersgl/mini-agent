@@ -1,6 +1,7 @@
 /* 从后端历史恢复对话（工具调用按 tool_call_id 与结果配对）。 */
 
 import { scrollToBottom } from "../ui/scroll.js";
+import { fromServerList } from "../core/attachments.js";
 import {
   appendAssistantStatic,
   appendContextMarker,
@@ -36,7 +37,11 @@ export function renderHistory(messages, container) {
     }
 
     if (message.type === "user") {
-      appendUserMessage(message.content || "", container);
+      appendUserMessage(
+        message.content || "",
+        container,
+        fromServerList(message.attachments),
+      );
       continue;
     }
 
