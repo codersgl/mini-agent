@@ -3,7 +3,7 @@
 import { els } from "../core/dom.js";
 import { STORAGE_KEYS } from "../core/config.js";
 import { isSubmitKey, normalizeSendMode } from "../core/sendMode.js";
-import { state } from "../core/state.js";
+import { state, isStreaming } from "../core/state.js";
 import { readStorage } from "../core/storage.js";
 import { compactContext } from "../chat/commands.js";
 import { newChat } from "../chat/session.js";
@@ -31,7 +31,7 @@ export function bindEvents() {
   });
 
   els.input.addEventListener("paste", (event) => {
-    addFromClipboard(event, { disabled: state.streaming });
+    addFromClipboard(event, { disabled: isStreaming(state.sessionId) });
   });
 
   els.input.addEventListener("keydown", (event) => {
@@ -105,8 +105,7 @@ export function bindEvents() {
     if (
       (event.metaKey || event.ctrlKey) &&
       event.key.toLowerCase() === "k" &&
-      !typing &&
-      !state.streaming
+      !typing
     ) {
       event.preventDefault();
       newChat();

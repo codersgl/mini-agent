@@ -2,58 +2,64 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { computeViewState } from "../js/core/viewState.js";
 
-test("idle: composer is normal and nothing is disabled", () => {
+test("idle: nothing generating, composer usable, no stop", () => {
   const view = computeViewState({
-    streaming: false,
-    streamSessionId: null,
     activeSessionId: "a",
+    streamingSessionIds: [],
   });
-  assert.equal(view.busy, false);
+  assert.equal(view.anyBusy, false);
   assert.equal(view.viewingStream, false);
-  assert.equal(view.readOnly, false);
   assert.equal(view.showStop, false);
   assert.equal(view.canSend, true);
   assert.equal(view.disableComposer, false);
-  assert.equal(view.disableManagement, false);
+  assert.equal(view.disableSessionOps, false);
 });
 
-test("viewing the generating session: stop button, can queue, management disabled", () => {
+test("viewing the generating session: stop button, can send (queue), session ops disabled", () => {
   const view = computeViewState({
-    streaming: true,
-    streamSessionId: "a",
     activeSessionId: "a",
+    streamingSessionIds: ["a"],
   });
-  assert.equal(view.busy, true);
+  assert.equal(view.anyBusy, true);
   assert.equal(view.viewingStream, true);
-  assert.equal(view.readOnly, false);
   assert.equal(view.showStop, true);
   assert.equal(view.canSend, true);
   assert.equal(view.disableComposer, false);
-  assert.equal(view.disableManagement, true);
+  assert.equal(view.disableSessionOps, true);
 });
 
-test("reading another session while one generates: read-only", () => {
+test("viewing another idle session while one generates: can send (start parallel), no stop", () => {
   const view = computeViewState({
-    streaming: true,
-    streamSessionId: "a",
     activeSessionId: "b",
+    streamingSessionIds: ["a"],
   });
-  assert.equal(view.busy, true);
+  assert.equal(view.anyBusy, true);
   assert.equal(view.viewingStream, false);
-  assert.equal(view.readOnly, true);
   assert.equal(view.showStop, false);
-  assert.equal(view.canSend, false);
-  assert.equal(view.disableComposer, true);
-  assert.equal(view.disableManagement, true);
+  assert.equal(view.canSend, true);
+  assert.equal(view.disableComposer, false);
+  assert.equal(view.disableSessionOps, false);
 });
 
-test("streaming flag without a stream session is treated as idle", () => {
+test("multiple sessions generating: viewing one is a normal streaming view", () => {
   const view = computeViewState({
-    streaming: true,
-    streamSessionId: null,
-    activeSessionId: "a",
+    activeSessionId: "b",
+    streamingSessionIds: ["a", "b"],
   });
-  assert.equal(view.busy, false);
-  assert.equal(view.readOnly, false);
+  assert.equal(view.anyBusy, true);
+  assert.equal(view.viewingStream, true);
+  assert.equal(view.showStop, true);
+  assert.equal(view.disableSessionOps, true);
+});
+
+test("no active session: not viewing a stream, still can send", () => {
+  const view = computeViewState({
+    activeSessionId: null,
+    streamingSessionIds: ["a"],
+  });
+  assert.equal(view.anyBusy, true);
+  assert.equal(view.viewingStream, false);
+  assert.equal(view.showStop, false);
+  assert.equal(view.canSend, true);
   assert.equal(view.disableComposer, false);
 });

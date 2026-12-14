@@ -21,9 +21,6 @@ export const REASONING_OPTIONS = [
 /* 生成过程中的输入框占位文案：提示回车可以排队发送下一条。 */
 export const STREAMING_PLACEHOLDER = "继续输入，回车排队发送下一条…";
 
-/* 另一会话正在生成、当前会话只读时的输入框文案。 */
-export const READONLY_PLACEHOLDER = "另一会话正在生成，切换回该会话后可继续输入…";
-
 /* 欢迎页的示例任务，点击后填入输入框。 */
 export const QUICK_PROMPTS = [
   {

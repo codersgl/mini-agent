@@ -9,7 +9,7 @@ import { readError } from "../core/api.js";
 import { toPayloads } from "../core/attachments.js";
 import { authHeaders } from "../core/auth.js";
 import { els } from "../core/dom.js";
-import { state } from "../core/state.js";
+import { state, isStreaming } from "../core/state.js";
 import { clearPending } from "../ui/attachments.js";
 import { autoResize } from "../ui/composer.js";
 import {
@@ -54,13 +54,18 @@ import {
 import { createToolCard, settleToolCard, updateToolCard } from "./tools.js";
 import { getView } from "./views.js";
 
-/* 中断当前流式请求；未在生成时为无操作。 */
+/* 中断「当前查看会话」的流式请求；该会话未在生成时为无操作。
+ * 多个会话可并行生成，这里只影响正在查看的那一个，不影响其它后台会话。 */
 export function abortStreaming() {
-  // 发送与停止共用同一个位置：发送后立刻误触（双击）不应把刚发出的请求中止。
-  if (performance.now() - state.streamStartedAt < STOP_GUARD_MS) {
+  const handle = state.streams.get(state.sessionId);
+  if (!handle) {
     return;
   }
-  state.abortController?.abort();
+  // 发送与停止共用同一个位置：发送后立刻误触（双击）不应把刚发出的请求中止。
+  if (performance.now() - handle.startedAt < STOP_GUARD_MS) {
+    return;
+  }
+  handle.abortController?.abort();
 }
 
 const STOP_GUARD_MS = 400;
@@ -79,7 +84,7 @@ export async function sendMessage(
   if (images.length === 0 && message.startsWith("/")) {
     closeSlashMenu();
     // 生成中保留输入，避免命令被清掉却只得到一条错误提示。
-    if (state.streaming) {
+    if (isStreaming(state.sessionId)) {
       await handleSlashCommand(message);
       return;
     }
@@ -91,13 +96,10 @@ export async function sendMessage(
     return;
   }
 
-  // 只读查看其他会话（另一会话正在生成）时不允许发送。
-  if (state.streaming && state.streamSessionId !== state.sessionId) {
-    return;
-  }
-
   // 生成期间提交的消息先排队，本轮正常结束后自动发送。
-  if (state.streaming) {
+  // 注意：这里只判断「当前查看的会话」是否在生成。其它会话即便在并行生成，
+  // 也不影响在本会话直接发送——那会开启一条新的并行流（跨会话并行）。
+  if (isStreaming(state.sessionId)) {
     if (images.length > 0) {
       toast("正在生成回复，图片需等本轮结束后再发送", "info");
       return;
@@ -140,8 +142,10 @@ export async function sendMessage(
     clearPending();
   }
 
-  // 进入生成状态：记录「哪个会话在生成」，并切换输入区为停止按钮。
-  beginStreaming(sessionId);
+  // 进入生成状态：把本会话的流登记到全局表（按会话隔离，可多会话并行），
+  // 并切换输入区为停止按钮。
+  const controller = new AbortController();
+  beginStreaming(sessionId, controller);
   scheduleRefreshSessionList();
 
   const ctx = {
@@ -164,9 +168,6 @@ export async function sendMessage(
     reasoningStartedAt: 0,
   };
   beginAssistant(ctx);
-
-  const controller = new AbortController();
-  state.abortController = controller;
 
   const viewing = () => state.sessionId === sessionId;
 
@@ -227,9 +228,6 @@ export async function sendMessage(
       }
     }
   } finally {
-    if (state.abortController === controller) {
-      state.abortController = null;
-    }
     stopThinking(ctx);
     finalizeReasoning(ctx);
 
@@ -260,7 +258,7 @@ export async function sendMessage(
       appendAssistantNotice("已停止生成", view);
     }
 
-    endStreaming();
+    endStreaming(sessionId);
     scheduleRefreshSessionList();
 
     // 处理排队消息：只在仍在查看该会话时自动续发；否则退回该会话草稿。

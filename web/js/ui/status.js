@@ -1,34 +1,33 @@
 /* 连接状态与生成状态的界面反馈。 */
 
-import { STREAMING_PLACEHOLDER, READONLY_PLACEHOLDER } from "../core/config.js";
+import { STREAMING_PLACEHOLDER } from "../core/config.js";
 import { els } from "../core/dom.js";
-import { state } from "../core/state.js";
+import { state, streamingSessionIds } from "../core/state.js";
 import { computeViewState } from "../core/viewState.js";
 
 const IDLE_PLACEHOLDER = els.input.placeholder;
 
-/* 开始为某个会话生成：记录全局单流状态并刷新输入区。 */
-export function beginStreaming(sessionId) {
-  state.streamSessionId = sessionId;
-  state.streaming = true;
-  state.streamStartedAt = performance.now();
+/* 开始为某个会话生成：把它的流登记到全局表并刷新输入区。
+ * 多个会话可同时登记，互不影响。 */
+export function beginStreaming(sessionId, controller = null) {
+  state.streams.set(sessionId, {
+    abortController: controller,
+    startedAt: performance.now(),
+  });
   refreshStreamingUi();
 }
 
-/* 生成结束：清除全局单流状态并刷新输入区。 */
-export function endStreaming() {
-  state.streamSessionId = null;
-  state.streaming = false;
-  state.abortController = null;
+/* 某个会话生成结束：移除它的流并刷新输入区。 */
+export function endStreaming(sessionId) {
+  state.streams.delete(sessionId);
   refreshStreamingUi();
 }
 
 /* 根据当前状态与正在查看的会话刷新输入区、停止按钮与占位文案。 */
 export function refreshStreamingUi() {
   const view = computeViewState({
-    streaming: state.streaming,
-    streamSessionId: state.streamSessionId,
     activeSessionId: state.sessionId,
+    streamingSessionIds: streamingSessionIds(),
   });
 
   const sendHadFocus = document.activeElement === els.send;
@@ -38,17 +37,17 @@ export function refreshStreamingUi() {
   els.stop.hidden = !view.showStop;
   els.send.disabled = view.disableComposer;
   els.input.disabled = view.disableComposer;
-  els.newChat.disabled = view.disableManagement;
-  els.reasoning.disabled = view.disableManagement;
-  els.compactChat.disabled = view.disableManagement;
+  // 新建会话随时可用（可在其它会话生成时开启新会话）。
+  els.newChat.disabled = false;
+  // 会话级操作仅在该会话自身生成期间禁用。
+  els.reasoning.disabled = view.disableSessionOps;
+  els.compactChat.disabled = view.disableSessionOps;
   if (els.openSettings) {
-    els.openSettings.disabled = view.disableManagement;
+    els.openSettings.disabled = false;
   }
   els.input.placeholder = view.viewingStream
     ? STREAMING_PLACEHOLDER
-    : view.readOnly
-      ? READONLY_PLACEHOLDER
-      : IDLE_PLACEHOLDER;
+    : IDLE_PLACEHOLDER;
   // 仅当正在查看生成中的会话时才关闭 live 播报。
   document.body.classList.toggle("is-viewing-stream", view.viewingStream);
   els.messages.setAttribute("aria-live", view.viewingStream ? "off" : "polite");

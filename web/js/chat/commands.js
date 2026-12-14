@@ -3,7 +3,7 @@
 import { api } from "../core/api.js";
 import { els } from "../core/dom.js";
 import { SLASH_COMMANDS, parseSlashCommand } from "../core/slash.js";
-import { state } from "../core/state.js";
+import { state, isStreaming } from "../core/state.js";
 import { formatTokens } from "../core/utils.js";
 import { renderHistory } from "./history.js";
 import { appendAssistantStatic } from "./messages.js";
@@ -19,7 +19,7 @@ export async function handleSlashCommand(text) {
   if (!command) {
     return false;
   }
-  if (state.streaming) {
+  if (isStreaming(state.sessionId)) {
     toast("生成过程中无法执行命令", "error");
     return true;
   }
@@ -48,7 +48,7 @@ export async function handleSlashCommand(text) {
 }
 
 export async function compactContext() {
-  if (!state.sessionId || state.streaming) {
+  if (!state.sessionId || isStreaming(state.sessionId)) {
     return;
   }
 

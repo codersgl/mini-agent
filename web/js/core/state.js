@@ -1,17 +1,29 @@
-/* 全局可变状态。 */
+/* 全局可变状态。
+ *
+ * 支持「跨会话并行」：每个会话各有一条独立的生成流，按 sessionId 记录在
+ * `streams` 里，互不阻塞。
+ */
 
 export const state = {
   /* 当前正在查看的会话。 */
   sessionId: null,
-  /* 是否有会话正在生成（全局同一时刻只允许一条流）。 */
-  streaming: false,
-  /* 正在生成的那个会话 id；null 表示当前没有生成任务。 */
-  streamSessionId: null,
-  streamStartedAt: 0,
-  abortController: null,
+  /* 正在生成的会话：sessionId -> { abortController, startedAt }。
+     同一时刻允许多个会话各自生成（跨会话并行）。 */
+  streams: new Map(),
   /* 正在创建会话（异步等待期间避免重复提交同一句话）。 */
   starting: false,
-  /* 生成期间回车排队的下一条消息及其所属会话。 */
+  /* 生成期间回车排队的下一条消息及其所属会话。
+     同一时刻至多一条，跟随当前查看的生成中会话；离开会话时退回其草稿。 */
   queued: null,
   queuedSessionId: null,
 };
+
+/* 某会话是否正在生成；省略参数时判断当前查看的会话。 */
+export function isStreaming(sessionId = state.sessionId) {
+  return sessionId != null && state.streams.has(sessionId);
+}
+
+/* 当前所有正在生成的会话 id。 */
+export function streamingSessionIds() {
+  return [...state.streams.keys()];
+}

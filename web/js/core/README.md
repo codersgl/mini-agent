@@ -11,7 +11,7 @@
 | `config.js` | 存储键、思考强度选项、欢迎页示例、头像 SVG |
 | `dom.js` | 页面节点集中查询 |
 | `slash.js` | 斜杠命令定义与纯解析函数 |
-| `state.js` | `sessionId` / `streaming` / `streamSessionId` / `queued` / `AbortController` |
+| `state.js` | `sessionId` / `streams`（按会话并行的多流）/ `queued` / `AbortController`，及 `isStreaming` 等辅助函数 |
 | `storage.js` | `localStorage` 安全读写 |
 | `utils.js` | 时间、字节、token、JSON、HTML 转义、文本截断 |
-| `viewState.js` | 生成中切换会话时的视图/输入区状态推导（纯函数） |
+| `viewState.js` | 生成中（可多会话并行）时当前查看会话的视图/输入区状态推导（纯函数） |

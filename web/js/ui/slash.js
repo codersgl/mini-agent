@@ -2,7 +2,7 @@
 
 import { matchSlashCommands } from "../core/slash.js";
 import { els } from "../core/dom.js";
-import { state } from "../core/state.js";
+import { state, isStreaming } from "../core/state.js";
 import { autoResize } from "./composer.js";
 
 let matches = [];
@@ -34,7 +34,7 @@ export function initSlashMenu() {
 
 export function updateSlashMenu() {
   const text = els.input.value;
-  if (state.streaming || !text.startsWith("/") || /\s/.test(text)) {
+  if (isStreaming(state.sessionId) || !text.startsWith("/") || /\s/.test(text)) {
     closeSlashMenu();
     return;
   }

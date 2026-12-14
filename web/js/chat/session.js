@@ -3,7 +3,7 @@
 import { api } from "../core/api.js";
 import { STORAGE_KEYS } from "../core/config.js";
 import { els } from "../core/dom.js";
-import { state } from "../core/state.js";
+import { state, isStreaming, streamingSessionIds } from "../core/state.js";
 import { readStorage, removeStorage, writeStorage } from "../core/storage.js";
 import { clearPending } from "../ui/attachments.js";
 import { focusInput, hasDraft, restoreDraft, saveDraft } from "../ui/composer.js";
@@ -94,16 +94,15 @@ export async function createNewSession({ greeting = true, replaces = null } = {}
 }
 
 export async function newChat() {
-  if (state.streaming) {
-    return;
-  }
-
   closeSidebar();
   const previous = state.sessionId;
   saveDraft(previous);
-  // 上一个会话若是“空会话”（无消息、无草稿），新建时顺带清掉，避免堆积多条
-  // “未命名对话”；是否真的为空由后端判定（有非 system 消息就保留）。
-  const replaces = previous && !hasDraft(previous) ? previous : null;
+  // 离开时把该会话排队的消息退回它的草稿，避免丢失或误发到新会话。
+  refundQueueToSession(previous);
+  // 上一个会话若是“空会话”（无消息、无草稿、且不在生成），新建时顺带清掉，
+  // 避免堆积多条“未命名对话”；是否真的为空由后端判定（有非 system 消息就保留）。
+  const replaces =
+    previous && !hasDraft(previous) && !isStreaming(previous) ? previous : null;
   try {
     await createNewSession({ replaces });
   } catch (error) {
@@ -115,8 +114,8 @@ export async function newChat() {
 /* 切换到某个历史会话。
  *
  * 生成期间也允许切换：后台的生成流绑定在它自己的会话与容器上，切走不会中断，
- * 切回可直接看到最新内容。查看正在生成的会话时输入框可用（可排队），查看其它
- * 会话时进入只读。
+ * 切回可直接看到最新内容。查看正在生成的会话时输入框可用（可排队）；查看其它
+ * 会话时可直接发送，开启一条新的并行生成（跨会话并行）。
  */
 export async function openSession(sessionId) {
   closeSettings();
@@ -138,7 +137,7 @@ export async function openSession(sessionId) {
   const view = showView(sessionId);
   refreshStreamingUi();
 
-  const streamingHere = state.streamSessionId === sessionId;
+  const streamingHere = isStreaming(sessionId);
   if (streamingHere) {
     // 正在生成：直接显示它现有的 DOM，不重新拉取历史（避免清掉进行中的内容）。
     // 先用视图里的首条用户消息回退标题，随后若有服务端标题再覆盖。
@@ -182,7 +181,7 @@ export async function openSession(sessionId) {
 }
 
 export async function resetSession() {
-  if (!state.sessionId || state.streaming) {
+  if (!state.sessionId || isStreaming(state.sessionId)) {
     return;
   }
 
@@ -285,7 +284,8 @@ function renderSessionList(sessions) {
   // 兜底：当前会话 / 正在生成的会话若服务端暂时没列出（例如刚落盘的空会话），
   // 本地也补一行，避免切换后“凭空消失”。
   const extras = [];
-  for (const id of [state.streamSessionId, state.sessionId]) {
+  const candidates = [...streamingSessionIds(), state.sessionId];
+  for (const id of candidates) {
     if (id && !serverIds.has(id) && !extras.some((item) => item.session_id === id)) {
       extras.push({ session_id: id, title: null, updated_at: null });
     }
@@ -304,7 +304,7 @@ function renderSessionList(sessions) {
 /* 单个会话行：标题按钮 + 「更多」操作菜单（重命名 / 重新生成 / 删除）。 */
 function buildSessionRow(item) {
   const isActive = item.session_id === state.sessionId;
-  const isGenerating = item.session_id === state.streamSessionId;
+  const isGenerating = isStreaming(item.session_id);
 
   const row = document.createElement("div");
   row.className = "session-row-item";
@@ -341,7 +341,7 @@ function buildSessionRow(item) {
   more.setAttribute("aria-expanded", "false");
   more.title = "会话操作";
   more.textContent = "⋯";
-  more.disabled = state.streaming;
+  more.disabled = isStreaming(item.session_id);
   more.addEventListener("click", (event) => {
     event.stopPropagation();
     toggleSessionMenu(row);
@@ -533,7 +533,7 @@ export async function regenerateSessionTitle(sessionId) {
 
 /* 删除会话；若删的是当前会话，则新建一个空会话避免界面停在已删除会话上。 */
 export async function deleteSession(sessionId) {
-  if (!sessionId || state.streaming) {
+  if (!sessionId || isStreaming(sessionId)) {
     return;
   }
   const wasActive = sessionId === state.sessionId;
