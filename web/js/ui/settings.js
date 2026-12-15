@@ -15,6 +15,7 @@ import { THEME_MODES } from "../core/themeMode.js";
 import { formatTokens } from "../core/utils.js";
 import { refreshContextUsage } from "./context.js";
 import { getStoredReasoningValue, setReasoningValue } from "./reasoning.js";
+import { closeSidebar } from "./sidebar.js";
 import { applyTheme, currentThemeMode } from "./theme.js";
 
 let lastFocused = null;
@@ -28,7 +29,11 @@ export function initSettings() {
   buildSegments(els.settingsSend, SEND_MODES, "send-mode");
   buildReasoningOptions();
 
-  els.openSettings?.addEventListener("click", openSettings);
+  els.openSettings?.addEventListener("click", () => {
+    // 移动端侧栏盖着主区：先收起侧栏，设置页才看得见。
+    closeSidebar();
+    openSettings();
+  });
   els.settingsBack?.addEventListener("click", closeSettings);
 
   // 非模态：主区变设置页时，侧栏仍可用；Esc 返回对话。
@@ -100,8 +105,16 @@ export function closeSettings() {
   }
   els.settingsView.hidden = true;
   setChatInert(false);
-  lastFocused?.focus?.();
+  const target = lastFocused;
   lastFocused = null;
+  if (!target) {
+    return;
+  }
+  // 焦点回到打开设置的地方；它若已不在屏幕上（移动端侧栏收起后的设置按钮），回到输入框。
+  const rect = target.getBoundingClientRect?.();
+  const onScreen =
+    rect && rect.width > 0 && rect.right > 0 && rect.left < window.innerWidth;
+  (onScreen ? target : els.input)?.focus?.();
 }
 
 /* 设置页覆盖主区时，把对话区设为 inert，避免键盘/读屏仍聚焦到被遮住的内容。 */

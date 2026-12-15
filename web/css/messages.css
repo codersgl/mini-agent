@@ -4,6 +4,7 @@
 
 .message {
   display: flex;
+  flex-wrap: wrap;
   gap: 14px;
   align-items: flex-start;
 }
@@ -15,23 +16,31 @@
 
 .avatar {
   display: grid;
-  flex: 0 0 38px;
+  flex: 0 0 32px;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   color: var(--bg);
   background: var(--ink);
-  border-radius: 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
 }
 
 .avatar svg {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
+}
+
+[data-theme="dark"] .avatar {
+  color: var(--ink);
+  background: var(--panel-2);
+  border-color: var(--line-strong);
 }
 
 .message.error .avatar {
   color: #fff;
   background: var(--err);
+  border-color: var(--err);
   font-family: var(--mono);
   font-size: 15px;
   font-weight: 700;
@@ -39,19 +48,20 @@
 
 .bubble {
   min-width: 0;
-  max-width: calc(100% - 52px);
+  max-width: calc(100% - 46px);
 }
 
+/* 用户的话是一块墨色，和助手落在纸面上的回答区分开。 */
 .message.user .bubble {
   max-width: min(76%, 640px);
-  padding: 11px 16px;
-  color: var(--bg);
+  padding: 10px 14px;
+  color: var(--raised-ink);
   font-size: 15px;
-  line-height: 1.65;
+  line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  background: var(--ink);
-  border-radius: 16px 16px 4px 16px;
+  background: var(--raised);
+  border-radius: 14px 14px 4px 14px;
 }
 
 .message.user .bubble-text {
@@ -82,12 +92,14 @@
   padding-top: 1px;
 }
 
-/* 消息操作条：hover / 聚焦时在气泡底部显示「复制」等操作。 */
+/* 消息操作条：hover / 聚焦时在气泡下方显示「复制」等操作（.message 的兄弟节点）。 */
 .message-actions {
   display: flex;
-  gap: 4px;
+  flex: 0 0 100%;
+  gap: 2px;
   justify-content: flex-end;
-  margin-top: 6px;
+  padding-left: var(--gutter);
+  margin-top: 4px;
   opacity: 0;
   transition: opacity 0.12s ease;
 }
@@ -104,7 +116,7 @@
 }
 
 .message-action {
-  padding: 2px 8px;
+  padding: 3px 8px;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
@@ -112,21 +124,17 @@
   background: transparent;
   border: 1px solid transparent;
   border-radius: 6px;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
 .message-action:hover {
   color: var(--ink);
-  border-color: var(--line-strong);
+  background: var(--panel-2);
 }
 
-.message.user .message-action {
-  color: var(--bg);
-  opacity: 0.72;
-}
-
-.message.user .message-action:hover {
-  opacity: 1;
+.message.user .message-actions {
+  padding-left: 0;
+  padding-right: 2px;
 }
 
 .message.error .bubble {

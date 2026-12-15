@@ -18,7 +18,7 @@
   color: var(--ink);
   text-decoration: underline;
   text-decoration-color: var(--accent);
-  text-decoration-thickness: 1.5px;
+  text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
 
@@ -158,7 +158,7 @@
   padding: 0.1em 0.36em;
   font-size: max(12px, 0.86em);
   background: var(--panel-2);
-  border-radius: 5px;
+  border-radius: 4px;
 }
 
 .md .notice {
@@ -239,9 +239,18 @@
   background: var(--panel-2);
 }
 
+/* 思考状态点：进行中是信号色，结束后退成灰色。 */
 .reasoning-icon {
-  color: var(--accent);
-  font-size: 11px;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  background: var(--faint);
+  border-radius: 50%;
+}
+
+.reasoning.is-live .reasoning-icon {
+  background: var(--accent);
+  animation: pulse-dot 1.4s ease-in-out infinite;
 }
 
 .reasoning-title {
@@ -257,7 +266,7 @@
 }
 
 .reasoning.is-live .reasoning-state {
-  color: var(--accent);
+  color: var(--ink);
 }
 
 .reasoning-chevron {
@@ -312,6 +321,11 @@
 }
 
 .copy-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   padding: 3px 8px;
   color: var(--muted);
   font-size: 12px;
@@ -359,4 +373,3 @@
 .md .math-block .katex-display > .katex {
   white-space: normal;
 }
-

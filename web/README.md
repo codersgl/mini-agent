@@ -15,7 +15,8 @@ web/
 ├── package.json        # Node 仅用于测试与 lint，不参与运行时
 ├── eslint.config.js    # ESLint flat config
 ├── assets/
-│   └── favicon.svg
+│   ├── favicon.svg
+│   └── fonts/          # 本地 vendor 的等宽字体，见下文「字体」
 ├── vendor/             # 本地 vendor 的第三方渲染库，见 [vendor/README](vendor/README.md)
 ├── tests/              # node:test 单元测试，见 [tests/README](tests/README.md)
 ├── css/                # 样式分层，见 [css/README](css/README.md)
@@ -41,3 +42,11 @@ web/
 | [css/](css/README.md) | 样式分层与加载顺序 |
 | [tests/](tests/README.md) | 单元测试与 ESLint |
 | [vendor/](vendor/README.md) | KaTeX / highlight.js 本地 vendor |
+
+## 字体
+
+界面文字用系统无衬线字体栈；工具名、命令、代码与数字统一用等宽字体 IBM Plex Mono
+（`assets/fonts/`，latin 子集 400 / 500 / 600，woff2，共约 45KB）。取自
+`@fontsource/ibm-plex-mono` 5.3.2，SIL Open Font License 1.1，许可证见
+`assets/fonts/LICENSE`。与 vendor 目录一样本地托管、不依赖 CDN；中文与其余字符
+回退到字体栈里的系统字体。

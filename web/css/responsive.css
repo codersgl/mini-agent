@@ -35,6 +35,10 @@
     padding: 8px 14px;
   }
 
+  .chat-cwd {
+    display: none;
+  }
+
   .reasoning-label {
     display: none;
   }
@@ -48,29 +52,29 @@
   }
 
   .messages {
-    --gutter: 42px;
-    --rail-x: 16px;
+    --gutter: 40px;
+    --rail-x: 14px;
     padding: 20px 14px 8px;
   }
 
   .message {
-    gap: 10px;
+    gap: 12px;
   }
 
   .avatar {
-    flex-basis: 32px;
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
+    flex-basis: 28px;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
   }
 
   .avatar svg {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
   }
 
   .bubble {
-    max-width: calc(100% - 42px);
+    max-width: calc(100% - 40px);
   }
 
   .message.user .bubble {
@@ -81,8 +85,12 @@
     font-size: clamp(26px, 8vw, 34px);
   }
 
-  .welcome-grid {
-    grid-template-columns: 1fr;
+  .welcome-card {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+
+  .welcome-card span {
+    grid-column: 2;
   }
 
   .composer-wrap {

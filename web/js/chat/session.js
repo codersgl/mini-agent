@@ -6,6 +6,7 @@ import { els } from "../core/dom.js";
 import { filterSessionsByQuery } from "../core/sessionSearch.js";
 import { state, isStreaming, streamingSessionIds } from "../core/state.js";
 import { readStorage, removeStorage, writeStorage } from "../core/storage.js";
+import { shortenPath } from "../core/utils.js";
 import { clearPending } from "../ui/attachments.js";
 import { focusInput, hasDraft, restoreDraft, saveDraft } from "../ui/composer.js";
 import { refreshContextUsage, showContextFor } from "../ui/context.js";
@@ -551,9 +552,24 @@ function renderSessionList(sessions, workspaces) {
       ? `在当前工作区「${active.name}」新建对话`
       : "新建对话";
   }
+  renderWorkspacePath(groups);
 }
 
-/* 单个工作区分组：文件夹图标 + 名称 + 会话数 + hover 操作（新建对话 / 删除）。 */
+/* 顶栏右侧显示当前会话的工作目录：文件与 shell 工具都在这个目录下执行。 */
+function renderWorkspacePath(groups = state.workspaces) {
+  if (!els.chatCwd || !els.chatCwdPath) {
+    return;
+  }
+  const active = (Array.isArray(groups) ? groups : []).find(
+    (item) => item.id === state.workspaceId,
+  );
+  const root = active?.root || "";
+  els.chatCwd.hidden = !root;
+  els.chatCwdPath.textContent = shortenPath(root);
+  els.chatCwdPath.title = root;
+}
+
+/* 单个工作区分组：折叠箭头 + 名称 + 会话数 + hover 操作（新建对话 / 删除）。 */
 function buildWorkspaceGroup(
   workspace,
   sessions,
@@ -588,14 +604,6 @@ function buildWorkspaceGroup(
       refreshSessionList();
     });
   }
-
-  const icon = document.createElement("span");
-  icon.className = "workspace-icon";
-  icon.innerHTML =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-    'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
-    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>' +
-    "</svg>";
 
   const name = document.createElement("span");
   name.className = "workspace-name";
@@ -650,7 +658,7 @@ function buildWorkspaceGroup(
     actions.append(remove);
   }
 
-  header.append(...(chevron ? [chevron] : []), icon, name, count, actions);
+  header.append(...(chevron ? [chevron] : []), name, count, actions);
 
   const body = document.createElement("div");
   body.className = "workspace-sessions";
@@ -923,6 +931,13 @@ function toggleSessionMenu(row) {
     return;
   }
   menu.hidden = false;
+  // 菜单贴着列表底部时会被列表的滚动容器裁掉：下方放不下就向上展开。
+  const listBox = els.sessionList?.getBoundingClientRect();
+  const menuBox = menu.getBoundingClientRect();
+  menu.classList.toggle(
+    "open-up",
+    Boolean(listBox) && menuBox.bottom > listBox.bottom,
+  );
   if (more) {
     more.setAttribute("aria-expanded", "true");
   }

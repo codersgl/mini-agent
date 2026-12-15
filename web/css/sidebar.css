@@ -7,41 +7,41 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   min-height: 0;
-  padding: 22px 18px 16px;
+  padding: 18px 14px 14px;
   overflow-y: auto;
   color: var(--sidebar-ink);
   background: var(--sidebar);
   border-right: 1px solid rgba(0, 0, 0, 0.2);
+  scrollbar-color: var(--sidebar-line) transparent;
+  scrollbar-width: thin;
 }
 
 .brand {
   display: flex;
-  gap: 11px;
+  gap: 9px;
   align-items: center;
+  padding: 2px 4px 0;
 }
 
 .brand-mark {
   display: grid;
-  flex: 0 0 36px;
+  flex: 0 0 26px;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  color: var(--sidebar);
-  background: linear-gradient(145deg, #f5b45e, var(--accent) 66%);
-  border-radius: 11px;
+  width: 26px;
+  height: 26px;
+  color: var(--sidebar-ink);
 }
 
 .brand-mark svg {
-  width: 19px;
-  height: 19px;
+  width: 24px;
+  height: 24px;
 }
 
 .brand-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
 }
 
@@ -49,7 +49,12 @@
   font-family: var(--mono);
   font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.01em;
+}
+
+/* 品牌标识与助手头像共用的提示符：尖角是「输入」，色块是「光标」。 */
+.glyph-block {
+  fill: var(--accent);
 }
 
 .new-chat {
@@ -57,15 +62,15 @@
   gap: 9px;
   align-items: center;
   width: 100%;
-  padding: 11px 12px 11px 14px;
-  color: #1a1d18;
+  padding: 10px 10px 10px 12px;
+  color: var(--sidebar);
   font-size: 13.5px;
   font-weight: 650;
   text-align: left;
   cursor: pointer;
-  background: #f3f0e6;
-  border: 1px solid #fbf8ef;
-  border-radius: 12px;
+  background: var(--sidebar-ink);
+  border: 1px solid transparent;
+  border-radius: 10px;
   transition: background 0.15s ease;
 }
 
@@ -76,7 +81,7 @@
 }
 
 .new-chat:hover:not(:disabled) {
-  background: #fffdf7;
+  background: #ffffff;
 }
 
 .new-chat:disabled {
@@ -84,14 +89,18 @@
   opacity: 0.5;
 }
 
+.new-chat:focus-visible {
+  outline-color: var(--sidebar-ink);
+}
+
 .new-chat-key {
   padding: 1px 6px;
   margin-left: auto;
-  color: #5f6357;
+  color: #596168;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  background: rgba(23, 26, 22, 0.07);
+  background: rgba(21, 24, 26, 0.08);
   border-radius: 5px;
 }
 
@@ -103,11 +112,13 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-height: 0;
   margin: 0 -4px;
   padding: 2px 4px;
   overflow-y: auto;
+  scrollbar-color: var(--sidebar-line) transparent;
+  scrollbar-width: thin;
 }
 
 .session-list:empty {
@@ -117,16 +128,17 @@
 .session-item {
   display: block;
   width: 100%;
-  padding: 8px 10px;
+  padding: 7px 10px;
   overflow: hidden;
   color: var(--sidebar-muted);
   font-size: 13px;
+  line-height: 1.45;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 8px;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -137,8 +149,7 @@
 
 .session-item.active {
   color: var(--sidebar-ink);
-  background: rgba(255, 255, 255, 0.1);
-  border-color: var(--sidebar-line);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .session-item-title {
@@ -152,9 +163,9 @@
 .session-row-item.is-generating .session-item-title::after {
   content: "";
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-left: 6px;
+  width: 6px;
+  height: 6px;
+  margin-left: 7px;
   vertical-align: middle;
   background: var(--accent);
   border-radius: 50%;
@@ -177,7 +188,7 @@
   display: grid;
   gap: 8px;
   margin-top: auto;
-  padding-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--sidebar-line);
 }
 
@@ -185,7 +196,8 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  min-height: 34px;
+  min-height: 28px;
+  padding: 0 4px;
 }
 
 .session-label {
@@ -198,7 +210,7 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--sidebar-ink);
+  color: var(--sidebar-muted);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -217,6 +229,7 @@
   gap: 8px;
   align-items: center;
   min-width: 0;
+  padding-left: 4px;
   color: var(--sidebar-muted);
   font-size: 12px;
 }
@@ -239,17 +252,17 @@
 }
 
 .status-dot.online {
-  background: #74b97b;
-  box-shadow: 0 0 0 3px rgba(116, 185, 123, 0.14);
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent);
 }
 
 .status-dot.offline {
   background: #e0664b;
-  box-shadow: 0 0 0 3px rgba(224, 102, 75, 0.14);
+  box-shadow: 0 0 0 3px rgba(224, 102, 75, 0.16);
 }
 
 .status-dot.connecting {
-  background: #d8b45a;
+  background: var(--accent);
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
 
@@ -258,14 +271,14 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   color: var(--muted);
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 9px;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -275,8 +288,9 @@
 }
 
 .icon-button:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--ink);
+  background: var(--panel-2);
+  border-color: var(--line-strong);
 }
 
 .icon-button:disabled {
@@ -291,7 +305,12 @@
 
 .icon-button.on-dark:hover:not(:disabled) {
   color: var(--sidebar-ink);
+  background: rgba(255, 255, 255, 0.06);
   border-color: var(--sidebar-muted);
+}
+
+.icon-button.on-dark:focus-visible {
+  outline-color: var(--sidebar-ink);
 }
 
 .icon-sun,
@@ -313,7 +332,7 @@
   display: flex;
   gap: 2px;
   align-items: center;
-  border-radius: 9px;
+  border-radius: 8px;
   transition: background 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -321,9 +340,10 @@
   background: rgba(255, 255, 255, 0.06);
 }
 
+/* 当前会话：整行提亮，左缘一道信号色。 */
 .session-row-item.active {
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0 0 1px var(--sidebar-line);
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 /* 行内的标题按钮不再自带背景/边框，由整行负责高亮。 */
@@ -338,7 +358,7 @@
 }
 
 .session-row-item .session-item:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--sidebar-ink);
   outline-offset: -2px;
 }
 
@@ -348,6 +368,7 @@
   place-items: center;
   width: 26px;
   height: 26px;
+  margin-right: 3px;
   padding: 0;
   color: var(--sidebar-muted);
   font-size: 15px;
@@ -377,6 +398,10 @@
   opacity: 0.3;
 }
 
+.session-more:focus-visible {
+  outline-color: var(--sidebar-ink);
+}
+
 .session-menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -386,14 +411,19 @@
   flex-direction: column;
   min-width: 132px;
   padding: 4px;
-  background: var(--sidebar);
+  background: var(--sidebar-raised);
   border: 1px solid var(--sidebar-line);
   border-radius: 10px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
 }
 
 .session-menu[hidden] {
   display: none;
+}
+
+.session-menu.open-up {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 
 .session-menu-item {
@@ -408,7 +438,7 @@
 }
 
 .session-menu-item:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .session-menu-item.danger {
@@ -419,14 +449,18 @@
   background: rgba(224, 102, 75, 0.18);
 }
 
+.session-menu-item:focus-visible {
+  outline-color: var(--sidebar-ink);
+}
+
 .session-rename-input {
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
-  padding: 7px 9px;
+  padding: 6px 9px;
   color: var(--sidebar-ink);
   font-size: 13px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   border: 1px solid var(--accent);
   border-radius: 8px;
   outline: none;
@@ -441,16 +475,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 4px;
-  margin-top: -6px;
+  margin-top: -4px;
 }
 
 .workspaces-label {
   color: var(--sidebar-muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  opacity: 0.85;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .workspace-add-btn {
@@ -474,6 +505,10 @@
   border-color: transparent;
 }
 
+.workspace-add-btn:focus-visible {
+  outline-color: var(--sidebar-ink);
+}
+
 .workspace-add-btn svg {
   width: 14px;
   height: 14px;
@@ -484,7 +519,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  margin-top: -8px;
+  margin-top: -6px;
 }
 
 .session-search-icon {
@@ -494,7 +529,6 @@
   height: 14px;
   color: var(--sidebar-muted);
   pointer-events: none;
-  opacity: 0.8;
 }
 
 .session-search-input {
@@ -523,7 +557,6 @@
   padding: 8px 10px;
   color: var(--sidebar-muted);
   font-size: 12px;
-  opacity: 0.75;
 }
 
 .workspace-group {
@@ -533,28 +566,16 @@
 }
 
 .workspace-group + .workspace-group {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .workspace-header {
   position: relative;
   display: flex;
-  gap: 7px;
+  gap: 4px;
   align-items: center;
-  padding: 5px 6px 3px;
+  padding: 3px 4px 3px 0;
   color: var(--sidebar-muted);
-}
-
-.workspace-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--sidebar-muted);
-  opacity: 0.75;
-}
-
-.workspace-icon svg {
-  width: 15px;
-  height: 15px;
 }
 
 .workspace-name {
@@ -564,7 +585,6 @@
   color: var(--sidebar-muted);
   font-size: 12.5px;
   font-weight: 650;
-  letter-spacing: 0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: text;
@@ -576,20 +596,17 @@
 
 .workspace-count {
   flex: 0 0 auto;
-  min-width: 18px;
-  padding: 0 5px;
+  padding: 0 4px;
   color: var(--sidebar-muted);
+  font-family: var(--mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  text-align: center;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
 }
 
 .workspace-actions {
   position: absolute;
   top: 50%;
-  right: 2px;
+  right: 0;
   display: flex;
   flex: 0 0 auto;
   gap: 1px;
@@ -610,8 +627,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   color: var(--sidebar-muted);
   cursor: pointer;
@@ -636,13 +653,17 @@
   background: rgba(224, 102, 75, 0.16);
 }
 
-/* 会话归属层级：细线 + 缩进 */
+.workspace-action:focus-visible {
+  outline-color: var(--sidebar-ink);
+}
+
+/* 会话归属层级：细线从折叠箭头下方垂下，标题与工作区名左对齐。 */
 .workspace-sessions {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-left: 9px;
-  margin-left: 7px;
+  padding-left: 16px;
+  margin-left: 11px;
   border-left: 1px solid var(--sidebar-line);
 }
 
@@ -650,7 +671,7 @@
   padding: 5px 10px;
   color: var(--sidebar-muted);
   font-size: 12px;
-  opacity: 0.6;
+  opacity: 0.7;
 }
 
 /* 工作区折叠 */
@@ -659,8 +680,8 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   color: var(--sidebar-muted);
   cursor: pointer;
@@ -682,6 +703,10 @@
 
 .workspace-chevron:hover {
   color: var(--sidebar-ink);
+}
+
+.workspace-chevron:focus-visible {
+  outline-color: var(--sidebar-ink);
 }
 
 .workspace-group.collapsed .workspace-sessions {

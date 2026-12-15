@@ -1,24 +1,72 @@
-/* Design tokens, dark theme, reset, app shell */
+/* 设计令牌、字体、基础重置与应用骨架 */
+
+/* 等宽字体：工具名、命令、代码与数字的统一样子（本地 vendor，离线可用）。
+   仅含 latin 子集；其余字符（中文、符号等）回退到栈里的系统等宽字体。 */
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("../assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: block;
+  src: url("../assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url("../assets/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+}
+
 :root {
   color-scheme: light;
-  --bg: #f2efe6;
-  --panel: #fffdf8;
-  --panel-2: #f5f0e4;
-  --ink: #1c1f1a;
-  --muted: #63675b;
-  --faint: #7f8275;
-  --line: #d9d3c2;
-  --line-strong: #c7c0ac;
-  --accent: #df572e;
-  --accent-ink: #fff8f2;
-  --accent-soft: #fbe3d9;
-  --err: #b63d2c;
-  --err-soft: #f8e0da;
-  --sidebar: #171a16;
-  --sidebar-ink: #f2f0e6;
-  --sidebar-muted: #9da293;
-  --sidebar-line: #2d332c;
-  --shadow: 0 10px 30px rgba(32, 28, 18, 0.08);
+
+  /* 画布与表面 */
+  --bg: #f4f5f3;
+  --panel: #ffffff;
+  --panel-2: #eceeeb;
+
+  /* 文字与线条。muted / faint 在画布上均 ≥ 4.5:1。 */
+  --ink: #15181a;
+  --muted: #596168;
+  --faint: #666e75;
+  --line: #dcdfdb;
+  --line-strong: #c4c9c5;
+
+  /* 信号色：只表示「执行 / 进行中 / 当前」。
+     浅色主题下它不用于文字和细线（对比度不够），只做填充、底色与光环；
+     需要一条有颜色的细线时用 accent-line。 */
+  --accent: #ffc629;
+  --accent-ink: #15181a;
+  --accent-soft: #ffeb99;
+  --accent-line: #a36a00;
+
+  --err: #c63a2b;
+  --err-soft: #fbe7e3;
+  --ok: #2f9e5b;
+  --warn: #c97a00;
+
+  /* 墨色块：用户气泡、toast 这类需要从画布上「立起来」的东西 */
+  --raised: #15181a;
+  --raised-ink: #f4f5f3;
+
+  --sidebar: #15181a;
+  --sidebar-ink: #eceeeb;
+  --sidebar-muted: #9aa1a8;
+  --sidebar-line: #2a2e33;
+  --sidebar-raised: #20242a;
+
+  --shadow: 0 1px 2px rgba(21, 24, 26, 0.05), 0 12px 32px rgba(21, 24, 26, 0.1);
+  --shadow-pop: 0 2px 6px rgba(21, 24, 26, 0.08), 0 18px 44px rgba(21, 24, 26, 0.16);
+
   /* 代码高亮（highlight.js）配色，明暗主题各一套，见 highlight.css */
   --syn-key: #cf222e;
   --syn-string: #0a7d32;
@@ -28,8 +76,9 @@
   --syn-attr: #0a3069;
   --syn-tag: #116329;
   --syn-comment: #6e7781;
-  --mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono",
-    "Noto Sans Mono CJK SC", monospace;
+
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas,
+    "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
   --sans: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui,
     -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
     "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
@@ -37,24 +86,39 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #121511;
-  --panel: #191d18;
-  --panel-2: #20251f;
-  --ink: #e9ecdf;
-  --muted: #9aa093;
-  --faint: #858c7e;
-  --line: #31382f;
-  --line-strong: #414a3e;
-  --accent: #f0794f;
-  --accent-ink: #20130d;
-  --accent-soft: #3a241c;
-  --err: #e2735f;
-  --err-soft: #3a211d;
-  --sidebar: #0d100d;
-  --sidebar-ink: #f1efe5;
-  --sidebar-muted: #8f9788;
-  --sidebar-line: #293028;
-  --shadow: 0 14px 38px rgba(0, 0, 0, 0.35);
+
+  --bg: #101214;
+  --panel: #17191c;
+  --panel-2: #1f2226;
+
+  --ink: #e7e9ea;
+  --muted: #9aa1a8;
+  --faint: #858d95;
+  --line: #2a2e33;
+  --line-strong: #3a3f45;
+
+  --accent: #ffcb2e;
+  --accent-ink: #15181a;
+  --accent-soft: rgba(255, 203, 46, 0.18);
+  --accent-line: #ffcb2e;
+
+  --err: #f07462;
+  --err-soft: #33201d;
+  --ok: #5fcb86;
+  --warn: #f0a93b;
+
+  --raised: #2b3036;
+  --raised-ink: #e7e9ea;
+
+  --sidebar: #0b0c0e;
+  --sidebar-ink: #eceeeb;
+  --sidebar-muted: #8f969d;
+  --sidebar-line: #24282c;
+  --sidebar-raised: #17191c;
+
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 38px rgba(0, 0, 0, 0.45);
+  --shadow-pop: 0 2px 8px rgba(0, 0, 0, 0.4), 0 22px 54px rgba(0, 0, 0, 0.6);
+
   /* 代码高亮（highlight.js）暗色配色 */
   --syn-key: #ff7b72;
   --syn-string: #a5d6ff;
@@ -78,14 +142,18 @@ body {
 body {
   margin: 0;
   overflow: hidden;
-  background: var(--bg);
-  color: var(--ink);
   font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 button,
+input,
+select,
 textarea {
   font: inherit;
 }
@@ -110,11 +178,20 @@ button {
   border: 0;
 }
 
+/* 选中的文字像被荧光笔划过。 */
+::selection {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+
+/* 键盘焦点：墨色描边在明暗两种画布上都看得清；信号色留给各组件自己的光环。 */
 button:focus-visible,
+input:focus-visible,
+select:focus-visible,
 textarea:focus-visible,
 a:focus-visible,
 summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 

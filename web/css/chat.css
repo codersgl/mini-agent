@@ -19,8 +19,8 @@
   gap: 18px;
   align-items: center;
   justify-content: space-between;
-  min-height: 54px;
-  padding: 10px clamp(18px, 4vw, 38px);
+  min-height: 52px;
+  padding: 8px clamp(18px, 4vw, 38px);
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
@@ -36,9 +36,33 @@
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 650;
   line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 顶栏右侧：当前会话的工作目录——文件与 shell 工具都在这个目录下执行。 */
+.chat-cwd {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+  color: var(--faint);
+}
+
+.chat-cwd svg {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.chat-cwd code {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -48,14 +72,14 @@
 }
 
 .messages {
-  --gutter: 52px;
-  --rail-x: 19px;
-  --tool-gap: 10px;
+  --gutter: 46px;
+  --rail-x: 16px;
+  --tool-gap: 8px;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 26px clamp(18px, 4vw, 38px) 12px;
+  padding: 24px clamp(18px, 4vw, 38px) 12px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -115,4 +139,60 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--tool-gap);
   padding-left: var(--gutter);
+}
+
+/* ------------------------------------------------------------------ */
+/* 空会话：欢迎语与输入框合成一组、垂直居中——提示框本身就是这一页的主角。 */
+/* ------------------------------------------------------------------ */
+
+/* 上下各放一块弹性空白，把「欢迎语 + 输入框」这一组夹在中间；
+   上面略多一点，视觉中心比几何中心稍高。 */
+.chat:has(.messages > .session-view:only-child > .welcome:only-child)::before,
+.chat:has(.messages > .session-view:only-child > .welcome:only-child)::after {
+  flex: 1 1 0;
+  min-height: 0;
+  content: "";
+}
+
+/* ::before 默认排在页头之前，这里用 order 把它挪到页头之后。 */
+.chat:has(.messages > .session-view:only-child > .welcome:only-child)::before {
+  order: 1;
+  min-height: 14px;
+}
+
+.chat:has(.messages > .session-view:only-child > .welcome:only-child)::before {
+  flex-grow: 1.4;
+}
+
+.chat:has(.messages > .session-view:only-child > .welcome:only-child) .messages {
+  order: 2;
+  flex: 0 1 auto;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.chat:has(.messages > .session-view:only-child > .welcome:only-child) .composer-wrap {
+  order: 3;
+}
+
+.chat:has(.messages > .session-view:only-child > .welcome:only-child)::after {
+  order: 4;
+}
+
+.chat:has(.messages > .session-view:only-child > .welcome:only-child) .session-view > .welcome {
+  margin: 0 auto 18px;
+}
+
+.chat:has(.messages > .session-view:only-child > .welcome:only-child) .composer-wrap {
+  padding-top: 0;
+  background: none;
+}
+
+/* 还没有任何上下文可谈，用量条先收起来。 */
+.chat:has(.messages > .session-view:only-child > .welcome:only-child) .context-meter {
+  display: none;
+}
+
+.chat:has(.messages > .session-view:only-child > .welcome:only-child) .composer-status {
+  justify-content: flex-end;
 }

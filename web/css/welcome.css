@@ -8,46 +8,64 @@
 }
 
 .welcome {
-  padding: 24px 0;
+  padding: 8px 0 0;
 }
 
 .welcome h2 {
-  margin: 0 0 12px;
-  font-size: clamp(30px, 4vw, 42px);
+  margin: 0 0 10px;
+  font-size: clamp(26px, 3.2vw, 34px);
   font-weight: 700;
   line-height: 1.2;
+  letter-spacing: -0.01em;
 }
 
 .welcome p {
-  max-width: 58ch;
-  margin: 0 0 28px;
+  max-width: 46ch;
+  margin: 0 0 22px;
   color: var(--muted);
   font-size: 14.5px;
-  line-height: 1.75;
+  line-height: 1.7;
 }
 
+/* 示例任务是「可以直接点的一条提示词」，不是卡片：提示符 + 标题 + 一句说明。 */
 .welcome-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .welcome-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 9em) minmax(0, 1fr);
+  gap: 0 12px;
+  align-items: baseline;
+  width: 100%;
+  padding: 10px 8px;
   color: var(--ink);
   text-align: left;
   cursor: pointer;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  transition: border-color 0.15s ease;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  transition: background 0.15s ease;
+}
+
+.welcome-card::before {
+  content: "›";
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  transition: color 0.15s ease, transform 0.15s ease;
 }
 
 .welcome-card:hover {
-  border-color: var(--accent);
+  background: var(--panel-2);
+}
+
+.welcome-card:hover::before {
+  color: var(--ink);
+  transform: translateX(2px);
 }
 
 .welcome-card strong {
@@ -57,6 +75,6 @@
 
 .welcome-card span {
   color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.5;
 }

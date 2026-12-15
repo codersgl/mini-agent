@@ -18,7 +18,7 @@
   width: 34px;
   height: 34px;
   padding: 0;
-  color: var(--ink);
+  color: var(--muted);
   cursor: pointer;
   background: var(--panel);
   border: 1px solid var(--line-strong);
@@ -34,8 +34,8 @@
 }
 
 .jump-bottom:hover {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--ink);
+  border-color: var(--ink);
 }
 
 .queue {
@@ -49,6 +49,45 @@
   background: var(--panel);
   border: 1px dashed var(--line-strong);
   border-radius: 12px;
+}
+
+.queue-label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.queue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-cancel {
+  display: grid;
+  flex: 0 0 26px;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--muted);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.queue-cancel svg {
+  width: 14px;
+  height: 14px;
+}
+
+.queue-cancel:hover {
+  color: var(--ink);
+  background: var(--panel-2);
 }
 
 /* 待发送图片预览：输入框上方一排缩略图 */
@@ -87,11 +126,11 @@
   right: 2px;
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   color: #fff;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
   background: rgba(0, 0, 0, 0.62);
@@ -138,7 +177,8 @@
   display: inline-flex;
   gap: 4px;
   align-items: center;
-  padding: 5px 8px;
+  min-height: 26px;
+  padding: 3px 8px;
   color: var(--ink);
   font-size: 13px;
   line-height: 1.2;
@@ -191,12 +231,8 @@
   background: var(--panel);
   border: 1px solid var(--line-strong);
   border-radius: 12px;
-  box-shadow: 0 12px 30px rgba(32, 28, 18, 0.16);
+  box-shadow: var(--shadow-pop);
   animation: reasoning-pop 0.12s ease;
-}
-
-[data-theme="dark"] .reasoning-menu {
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
 }
 
 @keyframes reasoning-pop {
@@ -233,7 +269,7 @@
 }
 
 .reasoning-option.is-active {
-  color: var(--accent);
+  font-weight: 650;
 }
 
 .reasoning-option-label {
@@ -264,6 +300,7 @@
   font-size: 12px;
 }
 
+/* 用量条像一把刻度尺：平时是墨色，接近上限才升温。 */
 .context-track {
   position: relative;
   flex: 1 1 auto;
@@ -278,13 +315,17 @@
   display: block;
   width: 0;
   height: 100%;
-  background: var(--accent);
+  background: var(--ink);
   border-radius: inherit;
   transition: width 0.3s ease, background 0.3s ease;
 }
 
+[data-theme="dark"] .context-fill {
+  background: var(--accent);
+}
+
 .context-meter.is-warn .context-fill {
-  background: #d8a03a;
+  background: var(--warn);
 }
 
 .context-meter.is-danger .context-fill {
@@ -304,11 +345,12 @@
   flex: 0 0 auto;
   gap: 5px;
   align-items: center;
-  padding: 4px 8px;
+  min-height: 26px;
+  padding: 3px 8px;
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
-  background: transparent;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
   transition: color 0.15s ease, border-color 0.15s ease;
@@ -320,8 +362,8 @@
 }
 
 .context-compact:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--ink);
+  border-color: var(--line-strong);
 }
 
 .context-compact:disabled {
@@ -342,13 +384,13 @@
   background: var(--panel);
   border: 1px solid var(--line-strong);
   border-radius: 12px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-pop);
 }
 
 .slash-item {
   display: flex;
   gap: 12px;
-  align-items: baseline;
+  align-items: center;
   width: 100%;
   padding: 8px 10px;
   color: var(--ink);
@@ -361,8 +403,11 @@
 
 .slash-item code {
   flex: 0 0 auto;
-  color: var(--accent);
+  padding: 1px 6px;
+  color: var(--ink);
   font-size: 12.5px;
+  background: var(--accent-soft);
+  border-radius: 5px;
 }
 
 .slash-item span {
@@ -379,69 +424,39 @@
   background: var(--panel-2);
 }
 
-.queue-label {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.queue-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.queue-cancel {
-  display: grid;
-  flex: 0 0 26px;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  color: var(--muted);
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 7px;
-  transition: color 0.15s ease, background 0.15s ease;
-}
-
-.queue-cancel svg {
-  width: 14px;
-  height: 14px;
-}
-
-.queue-cancel:hover {
-  color: var(--ink);
-  background: var(--panel-2);
-}
+/* 输入框 */
 
 .composer {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: flex-end;
   width: min(var(--measure), 100%);
-  padding: 10px 10px 10px 16px;
+  padding: 9px 9px 9px 10px;
   margin: 0 auto;
   background: var(--panel);
   border: 1px solid var(--line-strong);
-  border-radius: 18px;
+  border-radius: 16px;
   box-shadow: var(--shadow);
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
+/* 聚焦：边框变墨色，外面一圈信号色光环。 */
 .composer:focus-within {
-  border-color: var(--accent);
+  border-color: var(--ink);
   box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+}
+
+/* 拖拽图片到页面：给输入框一个「可以放下」的提示。 */
+.composer-wrap.is-dragging .composer {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 4px var(--accent), var(--shadow);
 }
 
 #input {
   flex: 1 1 auto;
   min-height: 26px;
   max-height: 180px;
-  padding: 6px 0;
+  padding: 7px 4px;
   overflow-y: auto;
   color: var(--ink);
   font-size: 15px;
@@ -456,19 +471,44 @@
   color: var(--muted);
 }
 
+.attach-button {
+  display: grid;
+  flex: 0 0 36px;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--muted);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.attach-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.attach-button:hover {
+  color: var(--ink);
+  background: var(--panel-2);
+}
+
+/* 发送：全界面唯一的主按钮，也是信号色的标准用法。 */
 .send-button {
   display: grid;
-  flex: 0 0 42px;
+  flex: 0 0 40px;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   color: var(--accent-ink);
   cursor: pointer;
   background: var(--accent);
   border: 0;
-  border-radius: 13px;
-  box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: 12px;
   transition: transform 0.16s ease, filter 0.16s ease, opacity 0.16s ease;
 }
 
@@ -478,19 +518,20 @@
 }
 
 .send-button:hover:not(:disabled) {
-  filter: brightness(1.06);
+  filter: brightness(1.05);
   transform: translateY(-1px);
 }
 
 .send-button:disabled {
+  color: var(--faint);
   cursor: default;
-  opacity: 0.6;
+  background: var(--panel-2);
   transform: none;
 }
 
 .stop-button {
+  color: #fff;
   background: var(--err);
-  box-shadow: 0 5px 14px color-mix(in srgb, var(--err) 30%, transparent);
 }
 
 .stop-button svg {

@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatJson,
   formatTokens,
+  shortenPath,
 } from "../js/core/utils.js";
 
 test("formatDuration", () => {
@@ -55,4 +56,20 @@ test("clipText collapses whitespace and truncates by code points", () => {
   assert.equal(clipText("abcdef", 5), "abcd…");
   assert.equal(clipText("🙂🙂🙂🙂", 3), "🙂🙂…");
   assert.equal(clipText(null, 5), "");
+});
+
+test("shortenPath keeps short paths and trims long ones to the last two segments", () => {
+  assert.equal(shortenPath(""), "");
+  assert.equal(shortenPath("/home/me/app"), "/home/me/app");
+  assert.equal(shortenPath("/a"), "/a");
+  assert.equal(
+    shortenPath("/home/codersgl/personal/some/very/long/project/name"),
+    "/…/project/name",
+  );
+  assert.equal(
+    shortenPath("C:\\Users\\me\\Documents\\projects\\some\\deep\\my-app"),
+    "C:\\…\\deep\\my-app",
+  );
+  // 只有两段时没有可省略的前缀，原样返回。
+  assert.equal(shortenPath("/me/app", 4), "/me/app");
 });

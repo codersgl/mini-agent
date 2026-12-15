@@ -12,6 +12,8 @@ export const els = {
   sessionId: document.querySelector("#sessionId"),
   copySession: document.querySelector("#copySession"),
   chatTitle: document.querySelector("#chatTitle"),
+  chatCwd: document.querySelector("#chatCwd"),
+  chatCwdPath: document.querySelector("#chatCwdPath"),
 
   themeToggle: document.querySelector("#themeToggle"),
   openSettings: document.querySelector("#openSettings"),
@@ -45,6 +47,8 @@ export const els = {
   composer: document.querySelector("#composer"),
   attachments: document.querySelector("#attachments"),
   input: document.querySelector("#input"),
+  attachImage: document.querySelector("#attachImage"),
+  imageInput: document.querySelector("#imageInput"),
   send: document.querySelector("#send"),
   stop: document.querySelector("#stop"),
   queue: document.querySelector("#queue"),

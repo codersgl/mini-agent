@@ -25,10 +25,16 @@
   bottom: calc(-1 * var(--tool-gap));
 }
 
+/* 正在执行的那一段轨道是「通电」的。 */
+.tool-call.is-running::before {
+  width: 2px;
+  background: var(--accent);
+}
+
 .tool-node {
   position: absolute;
   top: 10px;
-  left: calc(var(--rail-x) - var(--gutter) - 10px);
+  left: calc(var(--rail-x) - var(--gutter) - 9.5px);
   display: grid;
   place-items: center;
   width: 18px;
@@ -40,21 +46,23 @@
 }
 
 .tool-node svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
 }
 
+/* 运行中：一盏亮着的信号灯，里面的弧线在转。 */
 .tool-spinner {
   width: 12px;
   height: 12px;
-  border: 1.5px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  border-top-color: var(--accent);
+  border: 1.5px solid color-mix(in srgb, var(--accent-ink) 22%, transparent);
+  border-top-color: var(--accent-ink);
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
 
 .tool-call.is-running .tool-node {
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .tool-call.is-error .tool-node {
@@ -72,8 +80,8 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  min-height: 38px;
-  padding: 6px 8px 6px 12px;
+  min-height: 36px;
+  padding: 5px 8px 5px 10px;
   cursor: pointer;
   list-style: none;
   user-select: none;

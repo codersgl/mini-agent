@@ -65,6 +65,23 @@ export function escapeHtml(value) {
   );
 }
 
+/* 过长路径只留末尾两段（项目名那一端信息量最大），前面用 … 代替。 */
+export function shortenPath(path, maxLength = 44) {
+  const flat = String(path ?? "");
+  if (flat.length <= maxLength) {
+    return flat;
+  }
+  const separator = flat.includes("\\") ? "\\" : "/";
+  const parts = flat.split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 2) {
+    return flat;
+  }
+  const tail = parts.slice(-2).join(separator);
+  const drive = /^[A-Za-z]:$/.test(parts[0]) ? `${parts[0]}${separator}` : "";
+  const root = !drive && flat.startsWith(separator) ? separator : "";
+  return `${drive || root}…${separator}${tail}`;
+}
+
 /* 折叠空白并按字符数截断（按码点计数，避免切碎 emoji）。 */
 export function clipText(text, limit) {
   const flat = String(text ?? "").replace(/\s+/g, " ").trim();

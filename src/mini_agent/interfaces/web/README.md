@@ -95,8 +95,19 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
   请求体整体上限 20 MB。若模型不支持图片输入，provider 会返回错误，按普通请求
   错误处理即可。
 - 图片随用户消息写入历史（`UserMessage.attachments`），多模态适配器会把它转成
-  OpenAI `image_url`（data URL）内容块下发给模型。Web 前端在输入框粘贴图片即可
-  添加，发送前会在本地压缩并生成缩略图预览。
+  OpenAI `image_url`（data URL）内容块下发给模型。Web 前端可在输入框粘贴图片、
+  点回形针按钮选择文件或直接拖拽图片添加，发送前会在本地压缩并生成缩略图预览。
+
+## 重新生成与编辑后重发
+
+`POST /sessions/{id}/regenerate` 与 `.../regenerate/stream` 会回退到最后一条
+用户消息（丢弃该消息及其后的回答与工具调用）后重跑：
+
+- 无请求体（或 `{}`）→ 原样重跑最后一条用户消息（重新生成）。
+- `{"message": "新的内容"}` → 先把最后一条用户消息改写为该内容再重跑（编辑后
+  重发）；可再带 `images` 替换原消息的图片（省略则沿用原图片）。
+- 没有用户消息可回退、或会话有进行中的后台任务时返回 400；重跑失败时恢复回退
+  前的历史。SSE 事件类型与 `messages/stream` 相同。
 
 ## SSE 事件
 
@@ -212,10 +223,6 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 默认只监听回环地址。已内置一次性 token 鉴权（`security.py`）：`mini-agent-web`
 启动时打印带 `?token=` 的访问地址，接口要求 `Authorization: Bearer`，并校验
 `Host`（防 DNS rebinding）、改写请求的 `Origin` 与 `Content-Type`（防 CSRF），
-限制请求体大小，附加 CSP 等安全响应头。若仍要暴露到局域网或公网，请进一步收紧
-`default_registry()`（例如只保留 `echo` 与指定 root 的文件工具）；当前工具集包含
-`bash`。完整威胁模型见仓库根 [`docs/security.md`](../../../../docs/security.md)。
-�的 `Origin` 与 `Content-Type`（防 CSRF），
 限制请求体大小，附加 CSP 等安全响应头。若仍要暴露到局域网或公网，请进一步收紧
 `default_registry()`（例如只保留 `echo` 与指定 root 的文件工具）；当前工具集包含
 `bash`。完整威胁模型见仓库根 [`docs/security.md`](../../../../docs/security.md)。

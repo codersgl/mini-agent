@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f2efe6" id="metaThemeColor" />
+    <meta name="theme-color" content="#f4f5f3" id="metaThemeColor" />
     <meta
       name="description"
       content="mini-agent 本地 Web 控制台：与工具型 Agent 对话，实时查看每一次工具调用。"
@@ -48,8 +48,9 @@
       <aside class="sidebar" id="sidebar" aria-label="会话侧栏">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M5 6.5 10.5 12 5 17.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+              <rect class="glyph-block" x="12.5" y="15" width="7.5" height="3.4" rx="0.8" />
             </svg>
           </span>
           <span class="brand-copy">
@@ -161,6 +162,12 @@
             </button>
             <h1 id="chatTitle">新对话</h1>
           </div>
+          <div class="chat-cwd" id="chatCwd" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+            </svg>
+            <code id="chatCwdPath"></code>
+          </div>
         </header>
 
         <div class="messages" id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
@@ -224,6 +231,12 @@
           <div class="slash-menu" id="slashMenu" role="listbox" aria-label="可用命令" hidden></div>
           <div id="attachments" class="attachments" aria-label="待发送图片" hidden></div>
           <form class="composer" id="composer" autocomplete="off">
+            <button id="attachImage" class="attach-button" type="button" aria-label="添加图片" title="添加图片（也可粘贴或拖拽）">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12.5 12.5 21a5 5 0 0 1-7.1-7.1l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-2.8-2.8l8-8" />
+              </svg>
+            </button>
+            <input id="imageInput" type="file" accept="image/*" multiple hidden />
             <textarea
               id="input"
               rows="1"

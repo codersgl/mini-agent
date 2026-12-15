@@ -19,6 +19,8 @@
 - 首次加载创建会话，把 `session_id` 存入 `localStorage`；刷新后从
   `GET /sessions/{id}/messages` 恢复历史。
 - 发送消息走流式端点，增量文本、思考过程、工具调用和工具输出实时渲染。
+- 图片附件入口：输入框粘贴、回形针按钮（`#attachImage`/`#imageInput`）选文件、
+  拖拽文件到页面；三路都走 `attachments.addFiles()` 本地压缩并显示缩略图。
 - 用户 / 助手消息在 hover 或聚焦时显示操作条「复制」（原始 Markdown 文本）；
   最后一条助手回答还可「重新生成」，最后一条用户消息可「编辑后重发」——
   两者都调用 `POST /sessions/{id}/regenerate[/stream]` 回退该回合后重跑
@@ -82,6 +84,9 @@
   （与输入区下拉同一份状态）、选择「发送方式」（Enter 或 ⌘/Ctrl+Enter 提交）并查看
   当前模型的「上下文窗口」上限（来自 `GET /sessions/{id}/settings`）。
 - 历史中的工具调用按 `tool_call_id` 与结果配对后重新渲染。
-- 欢迎页示例卡片来自 `core/config.js` 的 `QUICK_PROMPTS`，点击后填入输入框。
+- 欢迎页的示例提示词来自 `core/config.js` 的 `QUICK_PROMPTS`，点击后填入输入框；
+  空会话时欢迎语与输入框合成一组、垂直居中（纯 CSS，见 `css/chat.css`）。
+- 顶栏右侧显示当前会话的工作目录（`session.js` 的 `renderWorkspacePath`），路径过长
+  时只留末尾两段（`core/utils.js` 的 `shortenPath`）。
 
 Markdown 渲染与 XSS 安全见 [chat/README](chat/README.md)。

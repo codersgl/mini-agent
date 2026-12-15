@@ -14,7 +14,12 @@ import {
   regenerateLastAnswer,
   sendMessage,
 } from "../chat/stream.js";
-import { addFromClipboard, getPending, initAttachments } from "./attachments.js";
+import {
+  addFiles,
+  addFromClipboard,
+  getPending,
+  initAttachments,
+} from "./attachments.js";
 import { copyCode, copySessionId } from "./clipboard.js";
 import { autoResize, usePrompt } from "./composer.js";
 import { formModal } from "./modal.js";
@@ -27,6 +32,22 @@ import {
   updateSlashMenu,
 } from "./slash.js";
 import { toggleTheme } from "./theme.js";
+import { toast } from "./toast.js";
+
+async function acceptImageFiles(files) {
+  if (!files.length) {
+    return;
+  }
+  if (isStreaming(state.sessionId)) {
+    toast("正在生成回复，暂不能追加图片", "info");
+    return;
+  }
+  await addFiles(files);
+}
+
+function hasFileDrag(event) {
+  return Array.from(event.dataTransfer?.types || []).includes("Files");
+}
 
 async function promptEditLastUserMessage() {
   const text = lastUserMessageText();
@@ -54,6 +75,36 @@ async function promptEditLastUserMessage() {
 export function bindEvents() {
   initSlashMenu();
   initAttachments();
+
+  els.attachImage?.addEventListener("click", () => els.imageInput?.click());
+  els.imageInput?.addEventListener("change", async () => {
+    const files = Array.from(els.imageInput.files || []);
+    els.imageInput.value = "";
+    await acceptImageFiles(files);
+  });
+  document.addEventListener("dragover", (event) => {
+    if (!hasFileDrag(event)) {
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+    els.composerWrap?.classList.add("is-dragging");
+  });
+  document.addEventListener("dragleave", (event) => {
+    if (!event.relatedTarget) {
+      els.composerWrap?.classList.remove("is-dragging");
+    }
+  });
+  document.addEventListener("drop", async (event) => {
+    if (!hasFileDrag(event)) {
+      return;
+    }
+    event.preventDefault();
+    els.composerWrap?.classList.remove("is-dragging");
+    await acceptImageFiles(Array.from(event.dataTransfer?.files || []));
+  });
 
   els.sessionSearch?.addEventListener("input", () => {
     setSessionQuery(els.sessionSearch.value);

@@ -43,6 +43,7 @@ export const QUICK_PROMPTS = [
 ];
 
 export const ASSISTANT_AVATAR = `
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-    <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M5 6.5 10.5 12 5 17.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+    <rect class="glyph-block" x="12.5" y="15" width="7.5" height="3.4" rx="0.8" />
   </svg>`;

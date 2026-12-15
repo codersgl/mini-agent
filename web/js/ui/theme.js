@@ -5,7 +5,7 @@ import { els } from "../core/dom.js";
 import { readStorage, writeStorage } from "../core/storage.js";
 import { normalizeThemeMode, resolveTheme } from "../core/themeMode.js";
 
-const THEME_COLORS = { light: "#f2efe6", dark: "#121511" };
+const THEME_COLORS = { light: "#f4f5f3", dark: "#101214" };
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
 /* 本地记住的模式（light / dark / system）。 */

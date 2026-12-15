@@ -21,12 +21,17 @@ export function resolveTarget(container) {
 }
 
 /* 消息操作条：hover / 聚焦时出现「复制」等按钮，复制原始 Markdown 而不是渲染结果。 */
+/* 消息操作条是气泡的兄弟节点，挂在 .message 下（不塞进 .bubble）。 */
 function ensureMessageActions(bubble) {
-  let actions = bubble.querySelector(".message-actions");
+  const host = bubble?.closest?.(".message") ?? bubble?.parentElement;
+  if (!host) {
+    return null;
+  }
+  let actions = host.querySelector(":scope > .message-actions");
   if (!actions) {
     actions = document.createElement("div");
     actions.className = "message-actions";
-    bubble.append(actions);
+    host.append(actions);
   }
   return actions;
 }
@@ -47,7 +52,7 @@ function appendMessageActions(bubble, text) {
     return;
   }
   const actions = ensureMessageActions(bubble);
-  if (actions.querySelector("[data-copy-message]")) {
+  if (!actions || actions.querySelector("[data-copy-message]")) {
     return;
   }
   const copy = makeMessageAction("复制", "复制消息", "copyMessage");
@@ -95,7 +100,7 @@ export function refreshTurnActions(container) {
   const lastUserBubble = messages[lastUserIndex].querySelector(".bubble");
   if (lastUserBubble) {
     const edit = makeMessageAction("编辑", "编辑后重发", "editLast");
-    ensureMessageActions(lastUserBubble).append(edit);
+    ensureMessageActions(lastUserBubble)?.append(edit);
   }
 
   for (let index = messages.length - 1; index > lastUserIndex; index -= 1) {
@@ -167,7 +172,7 @@ export function createAssistantMessage(container) {
     <div class="bubble">
       <details class="reasoning" hidden>
         <summary class="reasoning-head">
-          <span class="reasoning-icon" aria-hidden="true">✦</span>
+          <span class="reasoning-icon" aria-hidden="true"></span>
           <span class="reasoning-title">思考过程</span>
           <span class="reasoning-state">思考中</span>
           <svg class="reasoning-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>

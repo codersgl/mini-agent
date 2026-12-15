@@ -131,7 +131,8 @@ export function confirmModal({
     document.addEventListener("keydown", onKey);
 
     mountOverlay(overlay);
-    ok.focus();
+    // 危险操作的默认焦点放在「取消」上，避免一按 Enter 就把会话删掉。
+    (danger ? cancel : ok).focus();
   });
 }
 
