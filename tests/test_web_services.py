@@ -6,12 +6,35 @@ from pathlib import Path
 
 import pytest
 
-from mini_agent import SqliteHistoryStore, StaleSessionError, UserMessage
+from mini_agent import (
+    Agent,
+    AgentConfig,
+    AssistantMessage,
+    SqliteHistoryStore,
+    StaleSessionError,
+    UserMessage,
+)
 from mini_agent.interfaces.web.session_registry import SessionRegistry
 from mini_agent.interfaces.web.sessions import SessionManager
 from mini_agent.interfaces.web.title_service import TitleService
 from mini_agent.interfaces.web.turn_scheduler import TurnScheduler
 from mini_agent.interfaces.web.workspace_service import WorkspaceService
+from mini_agent.tools import ToolRegistry
+
+
+class _StubModel:
+    def __call__(self, messages):
+        return AssistantMessage(content="")
+
+
+def _stub_factory(**kwargs):
+    """不读取本机配置 / 环境变量的 Agent 工厂：测试不依赖 DEEPSEEK_API_KEY。"""
+    return Agent(
+        model=_StubModel(),
+        tools=ToolRegistry(),
+        config=AgentConfig(system_prompt="test", context_window=1000),
+        history=kwargs.get("history"),
+    )
 
 
 def test_session_manager_composes_the_services(tmp_path: Path) -> None:
@@ -45,7 +68,9 @@ def test_session_registry_save_detects_stale_revision(tmp_path: Path) -> None:
     """另一个写者先把 revision 推走了：老的 Session 再 save 必须失败（CAS）。"""
     store = SqliteHistoryStore(tmp_path / "sessions.db")
     store.save("s1", [])
-    manager = SessionManager(store=store, default_workspace_root=tmp_path)
+    manager = SessionManager(
+        store=store, default_workspace_root=tmp_path, factory=_stub_factory
+    )
     session = manager.get("s1")
 
     # 模拟另一个写者（例如另一个进程）改了历史。
