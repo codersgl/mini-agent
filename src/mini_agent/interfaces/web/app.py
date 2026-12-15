@@ -18,7 +18,7 @@ from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -36,6 +36,8 @@ from .schemas import (
     ContextInfo,
     DirectoryEntryInfo,
     DirectoryListingInfo,
+    FileEntryInfo,
+    FileSearchInfo,
     ProviderInfo,
     RegenerateRequest,
     SessionInfo,
@@ -250,6 +252,23 @@ def browse_directories(
             DirectoryEntryInfo(name=root.name, path=root.path) for root in listing.roots
         ],
         truncated=listing.truncated,
+    )
+
+
+@router.get("/sessions/{session_id}/files", response_model=FileSearchInfo)
+def search_session_files(
+    session_id: str,
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> FileSearchInfo:
+    """按路径片段搜索会话工作区里的文件，供输入框 `@` 文件提及使用。"""
+    result = _manager(request).search_files(session_id, query=q, limit=limit)
+    return FileSearchInfo(
+        entries=[
+            FileEntryInfo(path=entry.path, name=entry.name) for entry in result.entries
+        ],
+        truncated=result.truncated,
     )
 
 

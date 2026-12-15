@@ -30,7 +30,12 @@ from ...tools import ToolRegistry
 from .session_registry import Session
 from .session_services import AgentFactory, ModelBuilder, build_session_services
 from .turn_scheduler import TurnScheduler
-from .workspace_service import DirectoryEntry, DirectoryListing
+from .workspace_service import (
+    DirectoryEntry,
+    DirectoryListing,
+    FileEntry,
+    FileSearchResult,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +43,8 @@ __all__ = [
     "AgentFactory",
     "DirectoryEntry",
     "DirectoryListing",
+    "FileEntry",
+    "FileSearchResult",
     "ModelBuilder",
     "Session",
     "SessionManager",
@@ -206,6 +213,15 @@ class SessionManager:
 
     def browse_directories(self, path: str | Path | None = None) -> DirectoryListing:
         return self._workspaces.browse_directories(path)
+
+    def search_files(
+        self,
+        session_id: str,
+        query: str = "",
+        limit: int = 50,
+    ) -> FileSearchResult:
+        """在会话工作区内按路径片段搜索文件（前端 `@` 文件提及用）。"""
+        return self._workspaces.search_files(session_id, query=query, limit=limit)
 
     def delete_workspace(self, workspace_id: str) -> bool:
         """删除工作区及其下所有会话；返回工作区是否存在过。"""

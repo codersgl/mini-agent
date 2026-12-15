@@ -112,6 +112,18 @@ class DirectoryListingInfo(BaseModel):
     truncated: bool = False
 
 
+class FileEntryInfo(BaseModel):
+    """`@` 文件提及候选：相对会话工作区根目录的路径与文件名。"""
+
+    path: str
+    name: str
+
+
+class FileSearchInfo(BaseModel):
+    entries: list[FileEntryInfo] = Field(default_factory=list)
+    truncated: bool = False
+
+
 class TitleInfo(BaseModel):
     session_id: str
     title: str | None = None

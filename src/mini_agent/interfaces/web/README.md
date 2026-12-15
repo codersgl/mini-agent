@@ -56,8 +56,14 @@ uv run mini-agent-web --host 127.0.0.1 --port 8000 --db sessions.db
 | `POST /tasks/{task_id}/cancel` | 取消 queued/running 任务，不存在或已终态 404 |
 | `POST /sessions/{id}/tasks/continue` | 立即处理该会话已就绪的续跑项（正常由后台轮询线程自动做） |
 | `GET /fs/directories` | 列出目录下的子目录，供「新建工作区」可视化选择（`path` 可选） |
+| `GET /sessions/{id}/files` | 按 `q` 搜索会话工作区里的文件（`@` 文件提及用），返回 `{entries:[{path,name}], truncated}`；`path` 是相对工作区根目录的路径，`limit` 可选 |
 
 > `/tasks/*` 与 `/fs/*` 与 `/sessions/*` 一样受 token + 同源校验保护。
+
+`GET /sessions/{id}/files` 只在会话所属工作区根目录内遍历（跳过 `.git` / `node_modules`
+/ `.venv` 等噪音目录），`q` 为空时按路径长度列出浅层文件；匹配按文件名前缀 >
+文件名包含 > 路径包含 > 子序列排序。前端输入框输入 `@` 即调用该端点，选中后回填
+`@相对路径`（含空格路径以引号包裹）。
 
 ## 工作区（会话分组 + 工具根目录）
 

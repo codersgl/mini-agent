@@ -325,3 +325,87 @@ def test_browse_respects_allowed_roots(tmp_path: Path) -> None:
 
     # 白名单之外的目录被拒绝。
     assert c.get("/fs/directories", params={"path": str(outside)}).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# @ 文件提及：工作区文件搜索
+# ---------------------------------------------------------------------------
+
+
+def test_search_session_files_by_query(client, tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x", encoding="utf-8")
+    (tmp_path / "README.md").write_text("x", encoding="utf-8")
+    session_id = client.post("/sessions").json()["session_id"]
+
+    data = client.get(f"/sessions/{session_id}/files", params={"q": "app"}).json()
+    assert [entry["path"] for entry in data["entries"]] == ["src/app.py"]
+    assert data["entries"][0]["name"] == "app.py"
+    assert data["truncated"] is False
+
+
+def test_search_session_files_empty_query_lists_files(client, tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x", encoding="utf-8")
+    (tmp_path / "README.md").write_text("x", encoding="utf-8")
+    session_id = client.post("/sessions").json()["session_id"]
+
+    data = client.get(f"/sessions/{session_id}/files").json()
+    assert {"README.md", "src/app.py"} <= {entry["path"] for entry in data["entries"]}
+
+
+def test_search_session_files_is_scoped_to_workspace(client, tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "only.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "outside.txt").write_text("x", encoding="utf-8")
+    workspace_id = client.post(
+        "/workspaces", json={"name": "项目", "root": str(proj)}
+    ).json()["id"]
+    session_id = client.post(f"/sessions?workspace_id={workspace_id}").json()[
+        "session_id"
+    ]
+
+    data = client.get(f"/sessions/{session_id}/files").json()
+    assert [entry["path"] for entry in data["entries"]] == ["only.txt"]
+
+
+def test_search_session_files_skips_noise_dirs(client, tmp_path: Path) -> None:
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "lib.js").write_text("x", encoding="utf-8")
+    (tmp_path / "keep.py").write_text("x", encoding="utf-8")
+    session_id = client.post("/sessions").json()["session_id"]
+
+    data = client.get(f"/sessions/{session_id}/files", params={"q": "lib"}).json()
+    assert data["entries"] == []
+
+
+def test_search_session_files_ranks_and_truncates(client, tmp_path: Path) -> None:
+    (tmp_path / "agent.py").write_text("x", encoding="utf-8")
+    (tmp_path / "my_agent_notes.md").write_text("x", encoding="utf-8")
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "loop.py").write_text("x", encoding="utf-8")
+    session_id = client.post("/sessions").json()["session_id"]
+
+    data = client.get(f"/sessions/{session_id}/files", params={"q": "agent"}).json()
+    paths = [entry["path"] for entry in data["entries"]]
+    assert paths[0] == "agent.py"
+    assert "agent/loop.py" in paths
+
+    limited = client.get(
+        f"/sessions/{session_id}/files", params={"q": "agent", "limit": 1}
+    ).json()
+    assert len(limited["entries"]) == 1
+    assert limited["truncated"] is True
+
+
+def test_search_session_files_requires_token(tmp_path: Path) -> None:
+    manager = SessionManager(
+        store=SqliteHistoryStore(tmp_path / "sessions.db"),
+        factory=_factory(),
+        default_workspace_root=tmp_path,
+    )
+    c = TestClient(
+        create_app(manager, static_dir=None, security=SecurityConfig(token=TEST_TOKEN))
+    )
+    assert c.get("/sessions/whatever/files").status_code == 401

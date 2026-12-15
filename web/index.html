@@ -229,6 +229,7 @@
             </button>
           </div>
           <div class="slash-menu" id="slashMenu" role="listbox" aria-label="可用命令" hidden></div>
+          <div class="mention-menu" id="mentionMenu" role="listbox" aria-label="引用文件" hidden></div>
           <div id="attachments" class="attachments" aria-label="待发送图片" hidden></div>
           <form class="composer" id="composer" autocomplete="off">
             <button id="attachImage" class="attach-button" type="button" aria-label="添加图片" title="添加图片（也可粘贴或拖拽）">
@@ -240,7 +241,7 @@
             <textarea
               id="input"
               rows="1"
-              placeholder="输入消息，或输入 / 使用命令…"
+              placeholder="输入消息，/ 使用命令，@ 引用文件…"
               aria-label="消息内容"
               spellcheck="false"
               maxlength="20000"

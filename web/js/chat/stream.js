@@ -16,6 +16,7 @@ import {
   rememberContextUsage,
   renderContextUsage,
 } from "../ui/context.js";
+import { closeMentionMenu } from "../ui/mention.js";
 import {
   cancelQueue,
   clearQueue,
@@ -86,6 +87,7 @@ export async function sendMessage(
   // 斜杠命令不进入对话历史，由命令模块直接处理（图片随命令一起时按普通消息处理）。
   if (images.length === 0 && message.startsWith("/")) {
     closeSlashMenu();
+    closeMentionMenu();
     // 生成中保留输入，避免命令被清掉却只得到一条错误提示。
     if (isStreaming(state.sessionId)) {
       await handleSlashCommand(message);
@@ -111,6 +113,7 @@ export async function sendMessage(
     queueMessage(state.queued ? `${state.queued}\n${message}` : message);
     els.input.value = "";
     autoResize();
+    closeMentionMenu();
     return;
   }
 
@@ -143,6 +146,7 @@ export async function sendMessage(
   if (!keepDraft) {
     els.input.value = "";
     autoResize();
+    closeMentionMenu();
     clearPending();
   }
 

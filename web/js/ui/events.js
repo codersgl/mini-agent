@@ -22,6 +22,12 @@ import {
 } from "./attachments.js";
 import { copyCode, copySessionId } from "./clipboard.js";
 import { autoResize, usePrompt } from "./composer.js";
+import {
+  closeMentionMenu,
+  handleMentionKey,
+  initMentionMenu,
+  updateMentionMenu,
+} from "./mention.js";
 import { formModal } from "./modal.js";
 import { cancelQueue } from "./queue.js";
 import { bindJumpButton } from "./scroll.js";
@@ -74,6 +80,7 @@ async function promptEditLastUserMessage() {
 
 export function bindEvents() {
   initSlashMenu();
+  initMentionMenu();
   initAttachments();
 
   els.attachImage?.addEventListener("click", () => els.imageInput?.click());
@@ -120,6 +127,7 @@ export function bindEvents() {
 
   els.composer.addEventListener("submit", (event) => {
     event.preventDefault();
+    closeMentionMenu();
     sendMessage(els.input.value, { attachments: getPending() });
   });
 
@@ -129,6 +137,9 @@ export function bindEvents() {
 
   els.input.addEventListener("keydown", (event) => {
     if (handleSlashKey(event)) {
+      return;
+    }
+    if (handleMentionKey(event)) {
       return;
     }
     const sendMode = normalizeSendMode(readStorage(STORAGE_KEYS.sendMode));
@@ -141,6 +152,7 @@ export function bindEvents() {
   els.input.addEventListener("input", () => {
     autoResize();
     updateSlashMenu();
+    updateMentionMenu();
   });
 
   els.newChat.addEventListener("click", newChat);

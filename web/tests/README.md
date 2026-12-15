@@ -10,6 +10,7 @@
 | `sendMode.test.js` | 发送快捷键判定（Enter / ⌘·Ctrl+Enter） |
 | `sessionSearch.test.js` | 侧栏会话搜索的标题 / 会话 ID 匹配 |
 | `slash.test.js` | 斜杠命令解析 |
+| `mention.test.js` | `@` 文件提及的解析与回填 |
 | `themeMode.test.js` | 主题模式归一化与实际主题解析 |
 | `tools.test.js` | 工具调用摘要 |
 | `utils.test.js` | 纯函数工具 |

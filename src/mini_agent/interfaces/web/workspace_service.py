@@ -32,8 +32,74 @@ class DirectoryListing:
     truncated: bool = False
 
 
+@dataclass
+class FileEntry:
+    """`@` 文件提及的一个候选：相对工作区根目录的 POSIX 路径与文件名。"""
+
+    path: str
+    name: str
+
+
+@dataclass
+class FileSearchResult:
+    """工作区文件搜索结果；``truncated`` 表示还有更多结果未返回。"""
+
+    entries: list[FileEntry]
+    truncated: bool = False
+
+
 # 单层目录最多返回的子目录数，避免目录异常大时把前端卡住。
 _MAX_DIRECTORY_ENTRIES = 500
+# `@` 文件提及：默认最多返回的候选数，以及单次搜索最多扫描的文件数。
+_MAX_FILE_SUGGESTIONS = 50
+_MAX_FILE_SCAN = 20000
+# 遍历时跳过的目录：依赖、缓存、VCS 与构建产物等噪音，避免拖慢搜索。
+_SKIPPED_FILE_DIRS = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".idea",
+        ".vscode",
+        "dist",
+        "build",
+    }
+)
+
+
+def _is_subsequence(needle: str, haystack: str) -> bool:
+    """``needle`` 是否为 ``haystack`` 的子序列（如 ``agpy`` → ``agent.py``）。"""
+    iterator = iter(haystack)
+    return all(char in iterator for char in needle)
+
+
+def _file_match_score(path: str, query: str) -> int | None:
+    """`@` 文件搜索的匹配度：数值越小越靠前；不匹配时返回 ``None``。"""
+    term = query.strip().lower()
+    lowered = path.lower()
+    if not term:
+        return 0
+    name = lowered.rsplit("/", 1)[-1]
+    if name == term or lowered == term:
+        return 0
+    if name.startswith(term):
+        return 1
+    if term in name:
+        return 2
+    if lowered.startswith(term):
+        return 3
+    if term in lowered:
+        return 4
+    if _is_subsequence(term, lowered):
+        return 5
+    return None
 
 
 class WorkspaceService:
@@ -232,6 +298,60 @@ class WorkspaceService:
                 for root in self._quick_locations()
             ],
             truncated=truncated,
+        )
+
+    # ------------------------------------------------------------------
+    # `@` 文件提及：在会话工作区内按路径片段搜索文件，供前端输入框补全。
+    # ------------------------------------------------------------------
+
+    def search_files(
+        self,
+        session_id: str,
+        query: str = "",
+        limit: int = _MAX_FILE_SUGGESTIONS,
+    ) -> FileSearchResult:
+        """在会话所属工作区根目录下按路径片段搜索文件（供前端 ``@`` 提及）。
+
+        - 只在工作区 root 内遍历，返回的 ``path`` 是相对 root 的 POSIX 路径；
+        - ``query`` 为空时列出文件（浅层优先），否则不区分大小写按
+          文件名精确/前缀/包含、整条路径包含、子序列匹配排序；
+        - 最多返回 ``limit`` 条，超过时 ``truncated=True``；扫描超过
+          ``_MAX_FILE_SCAN`` 个文件时提前停止并标记 truncated。
+        """
+        root = self.workspace_root_for_session(session_id)
+        try:
+            root = root.resolve()
+        except OSError:
+            return FileSearchResult(entries=[])
+        if not root.is_dir():
+            return FileSearchResult(entries=[])
+        limit = max(1, min(int(limit), _MAX_FILE_SUGGESTIONS))
+
+        matches: list[tuple[int, str]] = []
+        scanned = 0
+        truncated = False
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(
+                name for name in dirnames if name not in _SKIPPED_FILE_DIRS
+            )
+            for filename in filenames:
+                scanned += 1
+                if scanned > _MAX_FILE_SCAN:
+                    truncated = True
+                    break
+                rel = (Path(dirpath) / filename).relative_to(root).as_posix()
+                score = _file_match_score(rel, query)
+                if score is not None:
+                    matches.append((score, rel))
+            if truncated:
+                break
+
+        matches.sort(key=lambda item: (item[0], len(item[1]), item[1]))
+        entries = [
+            FileEntry(path=rel, name=Path(rel).name) for _, rel in matches[:limit]
+        ]
+        return FileSearchResult(
+            entries=entries, truncated=truncated or len(matches) > limit
         )
 
     def _create_workspace_record(self, name: str, path: Path) -> Workspace:

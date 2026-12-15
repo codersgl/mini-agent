@@ -42,6 +42,7 @@ export const els = {
   contextLabel: document.querySelector("#contextLabel"),
   compactChat: document.querySelector("#compactChat"),
   slashMenu: document.querySelector("#slashMenu"),
+  mentionMenu: document.querySelector("#mentionMenu"),
   messages: document.querySelector("#messages"),
   jumpBottom: document.querySelector("#jumpBottom"),
   composer: document.querySelector("#composer"),

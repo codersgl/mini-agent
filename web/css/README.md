@@ -12,7 +12,7 @@
 | `highlight.css` | 代码语法高亮（highlight.js token 配色，随主题切换） |
 | `tools.css` | 工具调用时间线 |
 | `welcome.css` | 欢迎页与示例提示词 |
-| `composer.css` | 输入框、上下文用量、思考强度、排队提示、发送/停止 |
+| `composer.css` | 输入框、上下文用量、思考强度、排队提示、文件提及菜单、发送/停止 |
 | `overlays.css` | toast、遮罩、noscript |
 | `settings.css` | 设置页布局（主区非模态）、分段选择器与下拉 |
 | `responsive.css` | 响应式、动效降级与 keyframes |
